@@ -53,13 +53,8 @@ export interface ChatMessage {
   text: string
 }
 
-/** ガブの表情 */
-export const MOODS = ['normal', 'happy', 'angry', 'surprised', 'shy'] as const
-export type Mood = (typeof MOODS)[number]
-
 export interface Reply {
   line: string
-  mood: Mood
 }
 
 export interface Theme {
@@ -83,10 +78,6 @@ interface Message {
   content: Content
 }
 
-/** 表情の選び方. 話すたびに AI に選ばせる */
-const MOOD_RULE =
-  'mood: セリフに合う表情。normal (ふだん) / happy (うれしい、気に入った) / angry (怒った、すねた) / surprised (驚いた) / shy (照れた、恥ずかしい)'
-const MOOD = { type: 'string', enum: MOODS }
 const STRING = { type: 'string' }
 const STRINGS = { type: 'array', items: STRING }
 
@@ -130,9 +121,6 @@ function parseJson(text: string): Record<string, unknown> | null {
   }
 }
 
-/** 知らない表情が来たら, ふだんの顔にする */
-const parseMood = (value: unknown): Mood => MOODS.find((mood) => mood === value) ?? 'normal'
-
 const isText = (value: unknown): value is string => typeof value === 'string' && value.trim() !== ''
 
 function pickKinds(): string[] {
@@ -170,8 +158,7 @@ export function reviewPhoto(ai: Ai, image: string, targets: string[]): Promise<R
 isPhoto: 実際に撮った写真なら true。イラスト、CG、スクリーンショットなら false
 matched: 写真にはっきり写っているお題。お題の文字のまま入れる。なければ空
 score: お題との合い具合を 0〜100 で採点する。ひとつもなければ 30 以下。2 つ以上合っていたらボーナスで高くする
-line: 写真に写っている具体的なものに触れた感想。点数は言わない。写真でなければ、少し怒って写真を頼む。お題と違ったら、感想のあとにそのことを言う
-${MOOD_RULE}`
+line: 写真に写っている具体的なものに触れた感想。点数は言わない。写真でなければ、少し怒って写真を頼む。お題と違ったら、感想のあとにそのことを言う`
   const content: Content = [
     { type: 'text', text },
     { type: 'image_url', image_url: { url: image } },
@@ -181,19 +168,16 @@ ${MOOD_RULE}`
     matched: STRINGS,
     score: { type: 'integer' },
     line: STRING,
-    mood: MOOD,
   }
   return ask(
     () => run(ai, [{ role: 'user', content }], properties),
     (text) => {
-      const { line, mood: rawMood, isPhoto, matched, score } = parseJson(text) ?? {}
+      const { line, isPhoto, matched, score } = parseJson(text) ?? {}
       if (!isText(line) || typeof isPhoto !== 'boolean') return null
       if (!Array.isArray(matched) || typeof score !== 'number' || !Number.isFinite(score)) return null
-      const mood = parseMood(rawMood)
-      if (!isPhoto) return { line, mood, isPhoto, matched: [], score: 0 }
+      if (!isPhoto) return { line, isPhoto, matched: [], score: 0 }
       return {
         line,
-        mood,
         isPhoto,
         // お題にない言葉が混ざることがあるので, 出したお題だけを残す
         matched: targets.filter((target) => matched.includes(target)),
@@ -212,12 +196,12 @@ export function reply(ai: Ai, history: ChatMessage[], targets: string[]): Promis
   if (targets.length > 0) {
     messages.unshift({ role: 'system', content: `いま相手に頼んでいる写真のお題: ${targets.join('、')}` })
   }
-  messages.push({ role: 'system', content: `最後の発言に返事をする。\nline: セリフ\n${MOOD_RULE}` })
+  messages.push({ role: 'system', content: `最後の発言に返事をする。\nline: セリフ` })
   return ask(
-    () => run(ai, messages, { line: STRING, mood: MOOD }),
+    () => run(ai, messages, { line: STRING }),
     (text) => {
-      const { line, mood } = parseJson(text) ?? {}
-      return isText(line) ? { line, mood: parseMood(mood) } : null
+      const { line } = parseJson(text) ?? {}
+      return isText(line) ? { line } : null
     },
   )
 }
