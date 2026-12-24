@@ -32,23 +32,14 @@ const percent = h('strong')
 const left = h('span')
 const reset = h('span')
 
-const log = h('ol')
-const logDialog = h(
-  'dialog',
-  {
-    class: 'log',
-    onclick: (event) => {
-      if (event.target === logDialog) logDialog.close()
-    },
-  },
-  h(
-    'header',
-    {},
-    h('h2', {}, '通信記録'),
-    h('button', { type: 'button', onclick: () => logDialog.close() }, '閉じる'),
-  ),
-  log,
+const scene = h(
+  'div',
+  { class: 'scene' },
+  figure.element,
+  h('div', { class: 'front' }, h('div', { class: 'props' }, targets, photoCard), dialogue.element),
 )
+const log = h('ol', { class: 'log', hidden: true })
+const logButton = h('button', { type: 'button', onclick: () => toggleLog(Boolean(log.hidden)) }, '記録')
 
 const file = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: onPickPhoto })
 const themeButton = h('button', { type: 'button', class: 'primary', onclick: onAskTheme }, 'お題ちょうだい')
@@ -71,6 +62,7 @@ function createLogItem({ role, text, photo, result }: LogMessage): HTMLElement {
   return h(
     'li',
     { class: role },
+    h('div', { class: 'name' }, role === 'gab' ? 'ガブ' : 'あなた'),
     photo ? h('img', { src: photo, alt: '送った写真' }) : null,
     // 写真の発言の文字は AI に渡すためのもので, 写真が残っていれば見せない
     photo ? null : h('p', {}, text),
@@ -85,9 +77,12 @@ function createLogItem({ role, text, photo, result }: LogMessage): HTMLElement {
   )
 }
 
-function openLog(): void {
-  log.replaceChildren(...state.log.map(createLogItem))
-  logDialog.showModal()
+/** メイン画面と記録を切り替える. 上のメニューと下の操作はどちらでも同じ */
+function toggleLog(isOpen: boolean): void {
+  log.replaceChildren(...(isOpen ? state.log.map(createLogItem) : []))
+  log.hidden = !isOpen
+  scene.hidden = isOpen
+  logButton.textContent = isOpen ? 'もどる' : '記録'
   log.scrollTop = log.scrollHeight
 }
 
@@ -160,6 +155,8 @@ function update(): void {
 async function run(said: string, task: () => Promise<void>): Promise<void> {
   if (isBusy) return
   isBusy = true
+  // 記録を見ているときに話しかけたら, 返事を見せるために戻る
+  toggleLog(false)
   update()
   dialogue.show({ name: 'あなた', text: said, isWaiting: true })
   try {
@@ -207,6 +204,7 @@ async function onPickPhoto(): Promise<void> {
   if (!picked || isBusy) return
   const photo = await shrinkPhoto(picked).catch(() => null)
   if (!photo) {
+    toggleLog(false)
     dialogue.show({ name: '通信エラー', text: 'この画像は開けませんでした。別の写真を選んでください。' })
     return
   }
@@ -257,12 +255,17 @@ document
   .querySelector('#app')!
   .append(
     h(
-      'section',
-      { class: 'quota', 'aria-label': '通信枠' },
-      h('span', {}, '通信枠'),
-      meter,
-      percent,
-      h('div', { class: 'detail' }, left, reset),
+      'header',
+      {},
+      h(
+        'section',
+        { class: 'quota', 'aria-label': '通信枠' },
+        h('span', {}, '通信枠'),
+        meter,
+        percent,
+        h('div', { class: 'detail' }, left, reset),
+      ),
+      h('div', { class: 'menu' }, h('div', {}, h('h1', {}, 'GABCHAT'), count), logButton),
     ),
     h(
       'main',
@@ -270,10 +273,8 @@ document
       h('div', { class: 'cloud' }),
       h('div', { class: 'cloud' }),
       h('div', { class: 'cloud' }),
-      figure.element,
-      h('div', { class: 'title' }, h('h1', {}, 'GABCHAT'), count),
-      h('button', { type: 'button', class: 'open-log', onclick: openLog }, '記録'),
-      h('div', { class: 'front' }, h('div', { class: 'props' }, targets, photoCard), dialogue.element),
+      scene,
+      log,
     ),
     h(
       'footer',
@@ -282,7 +283,6 @@ document
       file,
       h('form', { onsubmit: onSubmit }, input, sendButton),
     ),
-    logDialog,
   )
 
 update()
