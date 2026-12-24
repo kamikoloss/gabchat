@@ -133,10 +133,11 @@ function pickKinds(): string[] {
 export function createTheme(ai: Ai, recent: string[]): Promise<Theme> {
   const content = `相手に撮ってきてほしい写真のお題を ${TARGET_COUNT} つ考えて、頼むセリフを言う。相手はこれから外を歩いて、どれかひとつを撮ってくる。
 - 1 つずつ、次の種類から選ぶ: ${pickKinds().join(' / ')}
-- 日本の普通の街を 30 分歩けば見つかるものにする。季節や時間が限られるものは避ける
+- 日本の普通の街を 30 分歩けば見つかるものにする。季節、天気、行事に左右されるもの (虹、水たまり、縁日など) は避ける
+- 外の道から撮れるものにする。店や家の中のもの、知らない人は避ける
 - お題は 15 文字以内の名詞
 - 次のものは前に出したので使わない。セリフでも触れない: ${recent.join('、') || 'なし'}
-line: ${TARGET_COUNT} つのお題を全部入れたセリフ。種類の名前は言わない
+line: ${TARGET_COUNT} つのお題を全部入れたセリフ。「特定の色のもの」のような種類の説明は入れない
 targets: お題 ${TARGET_COUNT} つ`
   return ask(
     () => run(ai, [{ role: 'user', content }], { line: STRING, targets: STRINGS }),
