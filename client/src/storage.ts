@@ -1,6 +1,9 @@
-import type { ChatMessage } from './api'
+import type { ChatMessage, Mood } from './api'
+import type { Quota } from './quota'
 
 export interface LogMessage extends ChatMessage {
+  /** ガブの表情 */
+  mood?: Mood
   /** 送った写真の縮小版 (data URL). 容量が足りなくなると古いものから消える */
   photo?: string
   /** 写真への採点. ガブの感想に付く */
@@ -16,12 +19,21 @@ export interface State {
   /** 認められた写真の枚数と点数の合計 */
   count: number
   total: number
+  /** 今日使った通信枠 */
+  quota: Quota
 }
 
 const KEY = 'gabchat:v1'
 const MAX_LOG = 200
 
-export const createState = (): State => ({ log: [], targets: [], recent: [], count: 0, total: 0 })
+export const createState = (): State => ({
+  log: [],
+  targets: [],
+  recent: [],
+  count: 0,
+  total: 0,
+  quota: { day: '', photo: 0, chat: 0 },
+})
 
 export function loadState(): State {
   try {

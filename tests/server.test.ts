@@ -42,11 +42,11 @@ describe('POST /api/theme', () => {
 
 describe('POST /api/photo', () => {
   const targets = ['白いもの', '神社', '動物']
-  const review = { line: 'ふわふわ', isPhoto: true, matched: ['動物', '犬'], score: 120 }
+  const review = { line: 'ふわふわ', mood: 'happy', isPhoto: true, matched: ['動物', '犬'], score: 120 }
 
   it('出したお題だけを残し, 点数を範囲に収める', async () => {
     const res = await post('/api/photo', { image, targets }, createEnv([review]))
-    expect(await res.json()).toEqual({ line: 'ふわふわ', isPhoto: true, matched: ['動物'], score: 100 })
+    expect(await res.json()).toEqual({ ...review, matched: ['動物'], score: 100 })
   })
   it('写真でなければ採点しない', async () => {
     const res = await post('/api/photo', { image, targets }, createEnv([{ ...review, isPhoto: false }]))
@@ -75,15 +75,20 @@ describe('POST /api/chat', () => {
   ]
 
   it('会話の続きを返す', async () => {
-    const env = createEnv(['なに？'])
+    const env = createEnv([{ line: 'なに？', mood: 'shy' }])
     const res = await post('/api/chat', { history, targets: ['神社'] }, env)
-    expect(await res.json()).toEqual({ line: 'なに？' })
+    expect(await res.json()).toEqual({ line: 'なに？', mood: 'shy' })
     expect(env.AI.run.mock.calls[0][1].messages.map(({ role }) => role)).toEqual([
       'system',
       'system',
       'assistant',
       'user',
+      'system',
     ])
+  })
+  it('知らない表情は, ふだんの顔にする', async () => {
+    const res = await post('/api/chat', { history, targets: [] }, createEnv([{ line: 'なに？', mood: 'x' }]))
+    expect(await res.json()).toEqual({ line: 'なに？', mood: 'normal' })
   })
   it.each([
     ['空の会話', []],

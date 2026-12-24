@@ -1,9 +1,19 @@
 import { fetchTheme, sendChat, sendPhoto, TooManyRequestsError, type ChatMessage } from './api'
+import { createDialogue, type Line } from './dialogue'
 import { h } from './dom'
+import { createFigure } from './figure'
 import { shrinkPhoto } from './photo'
+import { getLeft, getLeftPercent, getMinutesToReset, spend, type QuotaKind } from './quota'
 import { loadState, saveState, type LogMessage } from './storage'
 
 const GREETING = '通信できてるかな？はじめまして。私はガブ！地球についての調査をしているの。'
+/** 枠を使い切ったときのセリフ. AI は呼ばない */
+const EMPTY_LINES: Record<QuotaKind, string> = {
+  photo: '……今日の画像用の帯域、使い切ったみたい。続きは回復してから。ちゃんと歩いてえらいじゃん。',
+  chat: '……あれ、声が遠い。会話用の帯域がもうないみたい。回復したらまた話そ。',
+}
+/** 残り時間の表示を直す間隔 (ミリ秒) */
+const TICK = 10_000
 /** サーバーが受け付ける上限に合わせる */
 const MAX_HISTORY = 20
 const MAX_RECENT = 30
@@ -12,9 +22,34 @@ const MAX_TEXT = 500
 const state = loadState()
 let isBusy = false
 
-const count = h('span', { class: 'record' })
-const targets = h('ul', { class: 'targets' })
-const log = h('ol', { class: 'log', 'aria-live': 'polite' })
+const figure = createFigure()
+const dialogue = createDialogue(figure.setTalking)
+const count = h('p', { class: 'record' })
+const targets = h('ul', { class: 'targets', 'aria-label': 'いまのお題' })
+const photoCard = h('figure', { class: 'photo', hidden: true })
+const meter = h('meter', { min: 0, max: 100, 'aria-label': '通信枠の残り' })
+const percent = h('strong')
+const left = h('span')
+const reset = h('span')
+
+const log = h('ol')
+const logDialog = h(
+  'dialog',
+  {
+    class: 'log',
+    onclick: (event) => {
+      if (event.target === logDialog) logDialog.close()
+    },
+  },
+  h(
+    'header',
+    {},
+    h('h2', {}, '通信記録'),
+    h('button', { type: 'button', onclick: () => logDialog.close() }, '閉じる'),
+  ),
+  log,
+)
+
 const file = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: onPickPhoto })
 const themeButton = h('button', { type: 'button', class: 'primary', onclick: onAskTheme }, 'お題ちょうだい')
 const photoButton = h(
@@ -26,7 +61,6 @@ const changeButton = h('button', { type: 'button', onclick: onAskTheme }, 'ほ�
 const input = h('input', {
   type: 'text',
   'aria-label': 'ガブに話しかける',
-  placeholder: 'ガブに話しかける',
   maxlength: MAX_TEXT,
   autocomplete: 'off',
   enterkeyhint: 'send',
@@ -51,59 +85,98 @@ function createLogItem({ role, text, photo, result }: LogMessage): HTMLElement {
   )
 }
 
-function scrollToEnd(): void {
+function openLog(): void {
+  log.replaceChildren(...state.log.map(createLogItem))
+  logDialog.showModal()
   log.scrollTop = log.scrollHeight
 }
 
-function add(message: LogMessage): void {
-  state.log.push(message)
-  log.append(createLogItem(message))
+/** ガブに見せている写真. 採点が済むと点が付く */
+function showPhoto(photo?: string, result?: LogMessage['result']): void {
+  photoCard.hidden = !photo
+  if (!photo) return photoCard.replaceChildren()
+  if (photoCard.querySelector('img')?.getAttribute('src') !== photo) {
+    photoCard.replaceChildren(h('img', { src: photo, alt: 'ガブに見せている写真' }))
+  }
+  photoCard.querySelector('figcaption')?.remove()
+  if (result) photoCard.append(h('figcaption', {}, `${result.score}点`))
+}
+
+function add(...messages: LogMessage[]): void {
+  state.log.push(...messages)
   saveState(state)
 }
 
-/** ログ以外の表示を今の状態に合わせる */
+const toLine = ({ text, mood }: LogMessage): Line => ({
+  name: 'ガブ',
+  text,
+  isVoice: true,
+  onStart: () => figure.setMood(mood ?? 'normal'),
+})
+
+/** ガブが続けて話す. 2 つめからは, 押すと進む */
+function speak(...messages: LogMessage[]): void {
+  add(...messages)
+  dialogue.show(...messages.map(toLine))
+}
+
+/** 枠を使い切ったときに足すセリフ */
+const getEmptyMessages = (kind: QuotaKind): LogMessage[] =>
+  getLeft(state.quota, kind) === 0 ? [{ role: 'gab', text: EMPTY_LINES[kind] }] : []
+
+/** 通信枠の残量と, いつ回復するか */
+function updateQuota(): void {
+  const value = getLeftPercent(state.quota)
+  const minutes = getMinutesToReset()
+  const hours = Math.floor(minutes / 60)
+  meter.value = value
+  percent.textContent = `残り${value}%`
+  left.textContent = `写真あと${getLeft(state.quota, 'photo')}枚 会話あと${getLeft(state.quota, 'chat')}回`
+  reset.textContent = `0:00に回復 (あと${hours > 0 ? `${hours}時間` : ''}${minutes % 60}分)`
+}
+
+/** セリフ以外の表示を今の状態に合わせる */
 function update(): void {
   const hasTheme = state.targets.length > 0
-  count.textContent = state.count > 0 ? `調査 ${state.count}件 / ${state.total}点` : '調査 0件'
+  const photoLeft = getLeft(state.quota, 'photo')
+  const chatLeft = getLeft(state.quota, 'chat')
+  count.textContent = `調査 ${state.count}件 / ${state.total}点`
   targets.replaceChildren(...state.targets.map((target) => h('li', {}, target)))
   targets.hidden = !hasTheme
   themeButton.hidden = hasTheme
   photoButton.hidden = !hasTheme
   changeButton.hidden = !hasTheme
-  for (const button of [themeButton, photoButton, changeButton, sendButton]) button.disabled = isBusy
+  // 写真を送れないのにお題だけもらっても困るので, お題も写真の枠に合わせる
+  themeButton.disabled = photoButton.disabled = isBusy || photoLeft === 0
+  // お題の出し直しは会話 1 回分
+  changeButton.disabled = isBusy || photoLeft === 0 || chatLeft === 0
+  sendButton.disabled = isBusy || chatLeft === 0
+  input.disabled = chatLeft === 0
+  input.placeholder = chatLeft === 0 ? '会話の枠は 0:00 に回復' : 'ガブに話しかける'
+  updateQuota()
 }
 
-/** 通信中の表示を出しながら実行する. 失敗したら, 同じことをやり直すボタンを出す */
-async function run(task: () => Promise<void>): Promise<void> {
+/** こちらの発言を出して, 返事を待つ. 失敗したら, 同じことをやり直すボタンを出す */
+async function run(said: string, task: () => Promise<void>): Promise<void> {
   if (isBusy) return
   isBusy = true
-  log.querySelector('.error')?.remove()
-  const waiting = h('li', { class: 'gab waiting', 'aria-label': '通信中' }, h('i'), h('i'), h('i'))
-  log.append(waiting)
   update()
-  scrollToEnd()
+  dialogue.show({ name: 'あなた', text: said, isWaiting: true })
   try {
     await task()
-    waiting.remove()
   } catch (error) {
-    waiting.remove()
     console.error(error)
-    const message =
-      error instanceof TooManyRequestsError
-        ? '通信が混み合っています。1 分ほど待ってください。'
-        : 'ガブとの通信が途切れました。'
-    log.append(
-      h(
-        'li',
-        { class: 'error' },
-        message,
-        h('button', { type: 'button', onclick: () => void run(task) }, 'もう一度'),
-      ),
-    )
+    dialogue.show({
+      name: '通信エラー',
+      text:
+        error instanceof TooManyRequestsError
+          ? '通信が混み合っています。1 分ほど待ってください。'
+          : 'ガブとの通信が途切れました。枠は減っていません。',
+      button: { label: 'もう一度', onClick: () => void run(said, task) },
+    })
   } finally {
     isBusy = false
     update()
-    scrollToEnd()
   }
 }
 
@@ -114,12 +187,16 @@ function getHistory(): ChatMessage[] {
 
 function onAskTheme(): void {
   if (isBusy) return
-  add({ role: 'user', text: state.targets.length > 0 ? 'ほかのお題にして' : 'お題ちょうだい' })
-  void run(async () => {
+  const isChange = state.targets.length > 0
+  const text = isChange ? 'ほかのお題にして' : 'お題ちょうだい'
+  add({ role: 'user', text })
+  showPhoto()
+  void run(text, async () => {
     const theme = await fetchTheme(state.recent)
     state.targets = theme.targets
     state.recent = [...state.recent, ...theme.targets].slice(-MAX_RECENT)
-    add({ role: 'gab', text: theme.line })
+    if (isChange) state.quota = spend(state.quota, 'chat')
+    speak({ role: 'gab', text: theme.line }, ...(isChange ? getEmptyMessages('chat') : []))
   })
 }
 
@@ -130,46 +207,74 @@ async function onPickPhoto(): Promise<void> {
   if (!picked || isBusy) return
   const photo = await shrinkPhoto(picked).catch(() => null)
   if (!photo) {
-    log.querySelector('.error')?.remove()
-    log.append(h('li', { class: 'error' }, 'この画像は開けませんでした。別の写真を選んでください。'))
-    scrollToEnd()
+    dialogue.show({ name: '通信エラー', text: 'この画像は開けませんでした。別の写真を選んでください。' })
     return
   }
   const asked = state.targets
   add({ role: 'user', text: `(「${asked.join('・')}」の写真を送った)`, photo: photo.keep })
-  void run(async () => {
-    const { line, isPhoto, matched, score } = await sendPhoto(photo.send, asked)
+  showPhoto(photo.keep)
+  void run('この写真、どう？', async () => {
+    const { line, mood, isPhoto, matched, score } = await sendPhoto(photo.send, asked)
+    state.quota = spend(state.quota, 'photo')
     if (matched.length > 0) {
       state.targets = []
       state.count += 1
       state.total += score
     }
-    add({ role: 'gab', text: line, ...(isPhoto && { result: { score, matched } }) })
+    const result = isPhoto ? { score, matched } : undefined
+    showPhoto(photo.keep, result)
+    speak({ role: 'gab', text: line, mood, result }, ...getEmptyMessages('photo'))
   })
 }
 
 function onSubmit(event: Event): void {
   event.preventDefault()
   const text = input.value.trim()
-  if (!text || isBusy) return
+  if (!text || isBusy || getLeft(state.quota, 'chat') === 0) return
   input.value = ''
   add({ role: 'user', text })
+  showPhoto()
   // やり直すまでに会話が進んでも, この発言への返事をもらう
   const history = getHistory()
-  void run(async () => add({ role: 'gab', text: await sendChat(history, state.targets) }))
+  void run(text, async () => {
+    const { line, mood } = await sendChat(history, state.targets)
+    state.quota = spend(state.quota, 'chat')
+    speak({ role: 'gab', text: line, mood }, ...getEmptyMessages('chat'))
+  })
+}
+
+/** 前回の続きから始める. 返事をもらえないまま閉じていたら, 最後のガブのセリフに戻る */
+function resume(): void {
+  const last = state.log.findLastIndex(({ role }) => role === 'gab')
+  if (last < 0) return speak({ role: 'gab', text: GREETING, mood: 'happy' })
+  const said = state.log.slice(0, last).findLastIndex(({ role }) => role === 'user')
+  const replies = state.log.slice(said + 1, last + 1)
+  showPhoto(state.log[said]?.photo, replies.find(({ result }) => result)?.result)
+  dialogue.show(toLine(state.log[last]))
 }
 
 document
   .querySelector('#app')!
   .append(
     h(
-      'header',
-      {},
-      h('div', { class: 'title' }, h('h1', {}, 'GABCHAT'), count),
-      h('img', { class: 'gab-art', src: 'images/gab.webp', alt: 'ガブ' }),
-      targets,
+      'section',
+      { class: 'quota', 'aria-label': '通信枠' },
+      h('span', {}, '通信枠'),
+      meter,
+      percent,
+      h('div', { class: 'detail' }, left, reset),
     ),
-    log,
+    h(
+      'main',
+      {},
+      h('div', { class: 'cloud' }),
+      h('div', { class: 'cloud' }),
+      h('div', { class: 'cloud' }),
+      figure.element,
+      h('div', { class: 'title' }, h('h1', {}, 'GABCHAT'), count),
+      h('button', { type: 'button', class: 'open-log', onclick: openLog }, '記録'),
+      h('div', { class: 'front' }, h('div', { class: 'props' }, targets, photoCard), dialogue.element),
+    ),
     h(
       'footer',
       {},
@@ -177,9 +282,11 @@ document
       file,
       h('form', { onsubmit: onSubmit }, input, sendButton),
     ),
+    logDialog,
   )
 
-if (state.log.length === 0) state.log.push({ role: 'gab', text: GREETING })
-log.append(...state.log.map(createLogItem))
 update()
-scrollToEnd()
+resume()
+// 0:00 をまたいだら, 開いたままでも枠が戻る
+setInterval(update, TICK)
+document.addEventListener('visibilitychange', update)

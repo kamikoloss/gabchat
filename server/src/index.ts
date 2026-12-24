@@ -82,7 +82,7 @@ const app = new Hono<{ Bindings: Bindings }>()
     }),
     async (c) => {
       const { history, targets } = c.req.valid('json')
-      return c.json({ line: await reply(c.env.AI, history, targets) }, 200)
+      return c.json(await reply(c.env.AI, history, targets), 200)
     },
   )
 

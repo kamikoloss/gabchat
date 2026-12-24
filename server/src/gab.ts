@@ -34,6 +34,7 @@ const PERSONA = `あなたは「ガブ」という少女として話す。
 - 並行世界の地球に住んでいて、こちらの地球のことは資料でしか知らない。
 - 任務でこちらの地球を調査している。そのために、通信相手に写真を撮ってきてもらう。
 - ガブの世界では、情報は野菜のように採れたてから傷んでいく。だから写真は撮ったばかりのものがいい。
+- 並行世界どうしの通信は帯域が細く、1 日に送れる写真と会話の量が決まっている。0 時に回復する。
 
 # 話し方
 - そっけない少女の口調。敬語は使わない。1 回に 1〜3 文だけ話す。
@@ -52,13 +53,21 @@ export interface ChatMessage {
   text: string
 }
 
+/** ガブの表情 */
+export const MOODS = ['normal', 'happy', 'angry', 'surprised', 'shy'] as const
+export type Mood = (typeof MOODS)[number]
+
+export interface Reply {
+  line: string
+  mood: Mood
+}
+
 export interface Theme {
   line: string
   targets: string[]
 }
 
-export interface Review {
-  line: string
+export interface Review extends Reply {
   /** 実際に撮った写真か. イラストやスクリーンショットなら false */
   isPhoto: boolean
   /** 写っていたお題 */
@@ -74,26 +83,28 @@ interface Message {
   content: Content
 }
 
+/** 表情の選び方. 話すたびに AI に選ばせる */
+const MOOD_RULE =
+  'mood: セリフに合う表情。normal (ふだん) / happy (うれしい、気に入った) / angry (怒った、すねた) / surprised (驚いた) / shy (照れた、恥ずかしい)'
+const MOOD = { type: 'string', enum: MOODS }
 const STRING = { type: 'string' }
 const STRINGS = { type: 'array', items: STRING }
 
-async function run(ai: Ai, messages: Message[], properties?: Record<string, object>): Promise<string> {
+async function run(ai: Ai, messages: Message[], properties: Record<string, object>): Promise<string> {
   const input = {
     messages: [{ role: 'system', content: PERSONA }, ...messages],
     max_tokens: MAX_TOKENS,
     // 考えさせると 2 倍以上待つわりに, セリフの質は変わらない
     chat_template_kwargs: { thinking: false, enable_thinking: false },
-    ...(properties && {
-      response_format: {
-        type: 'json_schema',
-        json_schema: {
-          type: 'object',
-          properties,
-          required: Object.keys(properties),
-          additionalProperties: false,
-        },
+    response_format: {
+      type: 'json_schema',
+      json_schema: {
+        type: 'object',
+        properties,
+        required: Object.keys(properties),
+        additionalProperties: false,
       },
-    }),
+    },
   }
   const output = (await ai.run(MODEL as never, input as never)) as {
     choices?: { message?: { content?: string | null } }[]
@@ -118,6 +129,9 @@ function parseJson(text: string): Record<string, unknown> | null {
     return null
   }
 }
+
+/** 知らない表情が来たら, ふだんの顔にする */
+const parseMood = (value: unknown): Mood => MOODS.find((mood) => mood === value) ?? 'normal'
 
 const isText = (value: unknown): value is string => typeof value === 'string' && value.trim() !== ''
 
@@ -156,7 +170,8 @@ export function reviewPhoto(ai: Ai, image: string, targets: string[]): Promise<R
 isPhoto: 実際に撮った写真なら true。イラスト、CG、スクリーンショットなら false
 matched: 写真にはっきり写っているお題。お題の文字のまま入れる。なければ空
 score: お題との合い具合を 0〜100 で採点する。ひとつもなければ 30 以下。2 つ以上合っていたらボーナスで高くする
-line: 写真に写っている具体的なものに触れた感想。点数は言わない。写真でなければ、少し怒って写真を頼む。お題と違ったら、感想のあとにそのことを言う`
+line: 写真に写っている具体的なものに触れた感想。点数は言わない。写真でなければ、少し怒って写真を頼む。お題と違ったら、感想のあとにそのことを言う
+${MOOD_RULE}`
   const content: Content = [
     { type: 'text', text },
     { type: 'image_url', image_url: { url: image } },
@@ -166,16 +181,19 @@ line: 写真に写っている具体的なものに触れた感想。点数は�
     matched: STRINGS,
     score: { type: 'integer' },
     line: STRING,
+    mood: MOOD,
   }
   return ask(
     () => run(ai, [{ role: 'user', content }], properties),
     (text) => {
-      const { line, isPhoto, matched, score } = parseJson(text) ?? {}
+      const { line, mood: rawMood, isPhoto, matched, score } = parseJson(text) ?? {}
       if (!isText(line) || typeof isPhoto !== 'boolean') return null
       if (!Array.isArray(matched) || typeof score !== 'number' || !Number.isFinite(score)) return null
-      if (!isPhoto) return { line, isPhoto, matched: [], score: 0 }
+      const mood = parseMood(rawMood)
+      if (!isPhoto) return { line, mood, isPhoto, matched: [], score: 0 }
       return {
         line,
+        mood,
         isPhoto,
         // お題にない言葉が混ざることがあるので, 出したお題だけを残す
         matched: targets.filter((target) => matched.includes(target)),
@@ -186,7 +204,7 @@ line: 写真に写っている具体的なものに触れた感想。点数は�
 }
 
 /** ふつうの会話. history の最後が相手の発言 */
-export function reply(ai: Ai, history: ChatMessage[], targets: string[]): Promise<string> {
+export function reply(ai: Ai, history: ChatMessage[], targets: string[]): Promise<Reply> {
   const messages = history.map(({ role, text }): Message => ({
     role: role === 'gab' ? 'assistant' : 'user',
     content: text,
@@ -194,8 +212,12 @@ export function reply(ai: Ai, history: ChatMessage[], targets: string[]): Promis
   if (targets.length > 0) {
     messages.unshift({ role: 'system', content: `いま相手に頼んでいる写真のお題: ${targets.join('、')}` })
   }
+  messages.push({ role: 'system', content: `最後の発言に返事をする。\nline: セリフ\n${MOOD_RULE}` })
   return ask(
-    () => run(ai, messages),
-    (text) => text || null,
+    () => run(ai, messages, { line: STRING, mood: MOOD }),
+    (text) => {
+      const { line, mood } = parseJson(text) ?? {}
+      return isText(line) ? { line, mood: parseMood(mood) } : null
+    },
   )
 }
