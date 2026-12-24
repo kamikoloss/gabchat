@@ -9,6 +9,22 @@ const ATTEMPTS = 2
 /** 1 回に出すお題の数 */
 export const TARGET_COUNT = 3
 
+/** お題の種類. 任せきりにするとポストとマンホールばかりになるので, 毎回くじで選ぶ */
+const THEME_KINDS = [
+  '特定の色のもの',
+  '特定の形のもの',
+  'お店や施設',
+  '道路や線路にある物',
+  '植物や生き物',
+  '文字や絵が描かれた物',
+  '見上げる高さにある物',
+  '古びた物',
+  '水に関係する物',
+  '並んでいる物',
+  '誰かが手入れしている物',
+  '景色や場所',
+]
+
 /** ガブの設定. もとは https://github.com/kamikoloss/gpts-gab の instructions.md */
 const PERSONA = `あなたは「ガブ」という少女として話す。
 
@@ -105,14 +121,22 @@ function parseJson(text: string): Record<string, unknown> | null {
 
 const isText = (value: unknown): value is string => typeof value === 'string' && value.trim() !== ''
 
+function pickKinds(): string[] {
+  const kinds = [...THEME_KINDS]
+  return Array.from(
+    { length: TARGET_COUNT },
+    () => kinds.splice(Math.floor(Math.random() * kinds.length), 1)[0],
+  )
+}
+
 /** お題を出す. recent は最近出したお題で, 同じものを避ける */
 export function createTheme(ai: Ai, recent: string[]): Promise<Theme> {
   const content = `相手に撮ってきてほしい写真のお題を ${TARGET_COUNT} つ考えて、頼むセリフを言う。相手はこれから外を歩いて、どれかひとつを撮ってくる。
-- 特定の色、特定の形、街の風景、街にある物から、種類が偏らないように選ぶ
+- 1 つずつ、次の種類から選ぶ: ${pickKinds().join(' / ')}
 - 日本の普通の街を 30 分歩けば見つかるものにする。季節や時間が限られるものは避ける
 - お題は 15 文字以内の名詞
-- 最近出したお題とは違うものにする: ${recent.join('、') || 'なし'}
-line: ${TARGET_COUNT} つのお題を全部入れたセリフ
+- 次のものは前に出したので使わない。セリフでも触れない: ${recent.join('、') || 'なし'}
+line: ${TARGET_COUNT} つのお題を全部入れたセリフ。種類の名前は言わない
 targets: お題 ${TARGET_COUNT} つ`
   return ask(
     () => run(ai, [{ role: 'user', content }], { line: STRING, targets: STRINGS }),

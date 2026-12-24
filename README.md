@@ -22,8 +22,10 @@ npx cf auth login  # AI は手元でも Cloudflare 上のものを使う
 npm run dev        # フロントと API をまとめて起動する
 npm test
 npm run build      # 型チェックとビルド
-npm run deploy     # 手元からデプロイ
+npm run deploy     # 手元からデプロイ。普段は使わない
 ```
+
+`main` に push すると、Cloudflare Workers Builds が https://gabchat.gloxi.workers.dev に自動でデプロイする。
 
 ## 構成
 
