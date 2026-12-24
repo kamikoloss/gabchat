@@ -4,6 +4,7 @@ import { h } from './dom'
 import { createFigure } from './figure'
 import { shrinkPhoto } from './photo'
 import { getLeft, getLeftPercent, getMinutesToReset, spend, type QuotaKind } from './quota'
+import { getSky } from './sky'
 import { loadState, saveState, type LogMessage } from './storage'
 
 const GREETING = '通信できてるかな？はじめまして。私はガブ！地球についての調査をしているの。'
@@ -38,6 +39,7 @@ const scene = h(
   figure.element,
   h('div', { class: 'front' }, h('div', { class: 'props' }, targets, photoCard), dialogue.element),
 )
+const world = h('main')
 const log = h('ol', { class: 'log', hidden: true })
 const logButton = h('button', { type: 'button', onclick: () => toggleLog(Boolean(log.hidden)) }, '記録')
 
@@ -148,6 +150,7 @@ function update(): void {
   sendButton.disabled = isBusy || chatLeft === 0
   input.disabled = chatLeft === 0
   input.placeholder = chatLeft === 0 ? '会話の枠は 0:00 に回復' : 'ガブに話しかける'
+  world.dataset.sky = getSky()
   updateQuota()
 }
 
@@ -267,15 +270,7 @@ document
       ),
       h('div', { class: 'menu' }, h('div', {}, h('h1', {}, 'GABCHAT'), count), logButton),
     ),
-    h(
-      'main',
-      {},
-      h('div', { class: 'cloud' }),
-      h('div', { class: 'cloud' }),
-      h('div', { class: 'cloud' }),
-      scene,
-      log,
-    ),
+    world,
     h(
       'footer',
       {},
@@ -285,8 +280,15 @@ document
     ),
   )
 
+world.append(
+  h('div', { class: 'cloud' }),
+  h('div', { class: 'cloud' }),
+  h('div', { class: 'cloud' }),
+  scene,
+  log,
+)
 update()
 resume()
-// 0:00 をまたいだら, 開いたままでも枠が戻る
+// 開いたままでも, 0:00 に枠が戻り, 時間帯で空が変わる
 setInterval(update, TICK)
 document.addEventListener('visibilitychange', update)

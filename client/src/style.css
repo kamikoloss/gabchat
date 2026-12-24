@@ -136,10 +136,66 @@ h1 {
 
 /* 中: ガブのいる場所. 記録もここに重ねる */
 
+/* 型を決めておくと, 空の色がなめらかに変わる */
+@property --sky-top {
+  syntax: '<color>';
+  inherits: false;
+  initial-value: #f2a03a;
+}
+
+@property --sky-bottom {
+  syntax: '<color>';
+  inherits: false;
+  initial-value: #f5c632;
+}
+
 main {
   position: relative;
   overflow: hidden;
-  background: linear-gradient(#f2a03a, var(--signal) 70%);
+  background: linear-gradient(var(--sky-top), var(--sky-bottom) 70%);
+  transition:
+    --sky-top 3s,
+    --sky-bottom 3s;
+}
+
+[data-sky='morning'] {
+  --sky-top: #9ccdf0;
+  --sky-bottom: #ffd3d0;
+}
+
+[data-sky='day'] {
+  --sky-top: #3fa4e0;
+  --sky-bottom: #b5e3f5;
+}
+
+[data-sky='evening'] {
+  --sky-top: #f2a03a;
+  --sky-bottom: #f5c632;
+}
+
+[data-sky='night'] {
+  --sky-top: #141b3d;
+  --sky-bottom: #46508c;
+}
+
+/* 星. 夜だけ見せる */
+main::before {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(circle at 12% 22%, #fff 1.5px, transparent 2px),
+    radial-gradient(circle at 68% 12%, #fff 1px, transparent 1.5px),
+    radial-gradient(circle at 88% 58%, #fff 1.5px, transparent 2px),
+    radial-gradient(circle at 36% 76%, #fff 1px, transparent 1.5px),
+    radial-gradient(circle at 52% 44%, var(--signal) 1.5px, transparent 2px);
+  background-size: 8.5rem 9.5rem;
+  opacity: 0;
+  transition: opacity 3s;
+  content: '';
+}
+
+[data-sky='night']::before {
+  opacity: 1;
 }
 
 .scene,
@@ -161,6 +217,11 @@ main {
   aspect-ratio: 240 / 96;
   background: url('/images/cloud.svg') center / contain no-repeat;
   animation: drift 26s ease-in-out infinite alternate;
+  transition: filter 3s;
+}
+
+[data-sky='night'] .cloud {
+  filter: brightness(0.65) sepia(1) hue-rotate(195deg) saturate(1.2);
 }
 
 .cloud:nth-child(2) {
