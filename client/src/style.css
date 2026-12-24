@@ -219,6 +219,15 @@ h1 {
   stroke: none;
 }
 
+.face .lash {
+  fill: var(--ink);
+  stroke-width: 5;
+}
+
+.face .hair {
+  stroke-width: 5;
+}
+
 .face .mouth-smile,
 .face .mouth-round,
 .face .mouth-talk {
