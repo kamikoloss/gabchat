@@ -24,7 +24,7 @@ const state = loadState()
 let isBusy = false
 
 const figure = createFigure()
-const dialogue = createDialogue(figure.setTalking)
+const dialogue = createDialogue()
 const count = h('p', { class: 'record' })
 const targets = h('ul', { class: 'targets', 'aria-label': 'いまのお題' })
 const photoCard = h('figure', { class: 'photo', hidden: true })
@@ -104,11 +104,11 @@ function add(...messages: LogMessage[]): void {
   saveState(state)
 }
 
-const toLine = ({ text, mood }: LogMessage): Line => ({
+const toLine = ({ text }: LogMessage): Line => ({
   name: 'ガブ',
   text,
   isVoice: true,
-  onStart: () => figure.setMood(mood ?? 'normal'),
+  onStart: figure.nod,
 })
 
 /** ガブが続けて話す. 2 つめからは, 押すと進む */
@@ -215,7 +215,7 @@ async function onPickPhoto(): Promise<void> {
   add({ role: 'user', text: `(「${asked.join('・')}」の写真を送った)`, photo: photo.keep })
   showPhoto(photo.keep)
   void run('この写真、どう？', async () => {
-    const { line, mood, isPhoto, matched, score } = await sendPhoto(photo.send, asked)
+    const { line, isPhoto, matched, score } = await sendPhoto(photo.send, asked)
     state.quota = spend(state.quota, 'photo')
     if (matched.length > 0) {
       state.targets = []
@@ -224,7 +224,7 @@ async function onPickPhoto(): Promise<void> {
     }
     const result = isPhoto ? { score, matched } : undefined
     showPhoto(photo.keep, result)
-    speak({ role: 'gab', text: line, mood, result }, ...getEmptyMessages('photo'))
+    speak({ role: 'gab', text: line, result }, ...getEmptyMessages('photo'))
   })
 }
 
@@ -238,16 +238,16 @@ function onSubmit(event: Event): void {
   // やり直すまでに会話が進んでも, この発言への返事をもらう
   const history = getHistory()
   void run(text, async () => {
-    const { line, mood } = await sendChat(history, state.targets)
+    const { line } = await sendChat(history, state.targets)
     state.quota = spend(state.quota, 'chat')
-    speak({ role: 'gab', text: line, mood }, ...getEmptyMessages('chat'))
+    speak({ role: 'gab', text: line }, ...getEmptyMessages('chat'))
   })
 }
 
 /** 前回の続きから始める. 返事をもらえないまま閉じていたら, 最後のガブのセリフに戻る */
 function resume(): void {
   const last = state.log.findLastIndex(({ role }) => role === 'gab')
-  if (last < 0) return speak({ role: 'gab', text: GREETING, mood: 'happy' })
+  if (last < 0) return speak({ role: 'gab', text: GREETING })
   const said = state.log.slice(0, last).findLastIndex(({ role }) => role === 'user')
   const replies = state.log.slice(said + 1, last + 1)
   showPhoto(state.log[said]?.photo, replies.find(({ result }) => result)?.result)

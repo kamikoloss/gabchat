@@ -17,7 +17,7 @@ export interface Line {
 }
 
 /** 名前つきのセリフ枠. 何行か渡すと, 押すたびに次へ進む */
-export function createDialogue(onTalking: (isTalking: boolean) => void) {
+export function createDialogue() {
   const name = h('div', { class: 'name' })
   const shown = h('span')
   // まだ出していない文字も場所だけ取って, 途中で折り返しが変わらないようにする
@@ -38,7 +38,6 @@ export function createDialogue(onTalking: (isTalking: boolean) => void) {
     timer = 0
     shown.textContent = current
     rest.textContent = ''
-    onTalking(false)
     next.hidden = queue.length === 0
   }
 
@@ -48,7 +47,6 @@ export function createDialogue(onTalking: (isTalking: boolean) => void) {
     shown.textContent = chars.slice(0, count + 1).join('')
     rest.textContent = chars.slice(count + 1).join('')
     const isPause = '、。！？…'.includes(chars[count])
-    onTalking(!isPause)
     timer = window.setTimeout(() => type(count + 1), CHAR + (isPause ? PAUSE : 0))
   }
 

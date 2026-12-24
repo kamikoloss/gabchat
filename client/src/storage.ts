@@ -1,9 +1,7 @@
-import type { ChatMessage, Mood } from './api'
+import type { ChatMessage } from './api'
 import type { Quota } from './quota'
 
 export interface LogMessage extends ChatMessage {
-  /** ガブの表情 */
-  mood?: Mood
   /** 送った写真の縮小版 (data URL). 容量が足りなくなると古いものから消える */
   photo?: string
   /** 写真への採点. ガブの感想に付く */

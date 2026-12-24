@@ -246,7 +246,7 @@ main::before {
 }
 
 /* 顔がいつも見えるように, 上を基準に置いて, 下はセリフ枠に隠す */
-.gab[data-mood] {
+.gab {
   position: absolute;
   top: 0.5rem;
   left: 50%;
@@ -273,13 +273,7 @@ main::before {
   height: 100%;
 }
 
-.face g,
-.face svg > :not(g) {
-  display: none;
-}
-
-.face path,
-.face ellipse {
+.face path {
   fill: none;
   stroke: var(--ink);
   stroke-width: 9;
@@ -301,31 +295,8 @@ main::before {
   stroke-width: 5;
 }
 
-.face .mouth-smile,
-.face .mouth-round,
-.face .mouth-talk {
-  fill: var(--alert);
-  stroke-width: 6;
-}
-
-.face .brows path {
-  stroke-width: 11;
-}
-
-.face .blush path {
-  stroke: #e0705c;
-  stroke-width: 6;
-}
-
-.face .mark-angry path {
-  stroke: var(--alert);
-  stroke-width: 11;
-}
-
-/* ふだんの顔は線画のまま. まばたきだけする */
-.face .eyes-off,
-.face .eyes-closed {
-  display: block;
+/* 顔は線画のまま. まばたきだけする */
+.face g {
   opacity: 0;
   animation: blink 5s infinite;
 }
@@ -347,72 +318,9 @@ main::before {
   }
 }
 
-[data-mood='happy'] .eyes-off {
-  opacity: 1;
-  animation: none;
-}
-
-[data-mood='happy'] .eyes-closed {
-  display: none;
-}
-
-[data-mood='happy'] :is(.eyes-smile, .mouth-off, .mouth-smile),
-[data-mood='angry'] :is(.brows, .mark-angry, .mouth-off, .mouth-angry),
-[data-mood='surprised'] :is(.mark-surprised, .mouth-off, .mouth-round),
-[data-mood='shy'] .blush {
-  display: block !important;
-}
-
-.talking .mouth-off {
-  display: block !important;
-}
-
-.talking .mouth-talk {
-  display: block !important;
-  transform-box: fill-box;
-  transform-origin: center;
-  animation: talk 0.24s linear infinite alternate;
-}
-
-.talking :is(.mouth-smile, .mouth-angry, .mouth-round) {
-  display: none !important;
-}
-
-@keyframes talk {
-  from {
-    transform: scaleY(0.25);
-  }
-}
-
 @keyframes nod {
   40% {
     transform: translateY(0.375rem);
-  }
-}
-
-[data-mood='surprised'] .body {
-  animation: jump 0.4s ease-out;
-}
-
-[data-mood='angry'] .body {
-  animation: shake 0.4s linear;
-}
-
-@keyframes jump {
-  40% {
-    transform: translateY(-1rem);
-  }
-}
-
-@keyframes shake {
-  20%,
-  60% {
-    transform: translateX(-0.5rem);
-  }
-
-  40%,
-  80% {
-    transform: translateX(0.5rem);
   }
 }
 
@@ -717,7 +625,7 @@ button:disabled {
 
 /* キーボードが開いて低くなったとき. 顔とセリフを優先する */
 @media (max-height: 34rem) {
-  .gab[data-mood] {
+  .gab {
     top: 0.25rem;
     width: 62dvh;
   }

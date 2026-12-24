@@ -50,7 +50,7 @@ npm run deploy     # 手元からデプロイ。普段は使わない
 | `client/`                | Web フロント (Vite)。`index.html` だけはルート直下にある |
 | `server/src/index.ts`    | API (Hono, Cloudflare Workers)。入力の検証と回数制限     |
 | `server/src/gab.ts`      | ガブの設定と AI への頼み方                               |
-| `client/src/figure.ts`   | ガブの表情。線画に SVG を重ねる                          |
+| `client/src/figure.ts`   | ガブの線画とまばたき                                     |
 | `client/src/dialogue.ts` | 1 文字ずつ出るセリフ枠                                   |
 | `client/src/sky.ts`      | 空が変わる時刻                                           |
 | `cloudflare.config.ts`   | Cloudflare の設定                                        |

@@ -1,8 +1,8 @@
 import { hc } from 'hono/client'
 import type { AppType } from '../../server/src/index'
-import type { ChatMessage, Mood, Reply, Review, Theme } from '../../server/src/gab'
+import type { ChatMessage, Reply, Review, Theme } from '../../server/src/gab'
 
-export type { ChatMessage, Mood, Reply, Review, Theme }
+export type { ChatMessage, Reply, Review, Theme }
 
 const TIMEOUT = 60_000
 
