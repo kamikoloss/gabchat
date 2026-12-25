@@ -42,15 +42,31 @@ describe('POST /api/theme', () => {
 
 describe('POST /api/photo', () => {
   const targets = ['白いもの', '神社', '動物']
-  const review = { line: 'ふわふわ', isPhoto: true, matched: ['動物', '犬'], score: 120 }
+  const review = {
+    line: 'ふわふわ',
+    isPhoto: true,
+    matched: ['動物', '犬'],
+    score: 120,
+    question: '何が好き？',
+  }
 
   it('出したお題だけを残し, 点数を範囲に収める', async () => {
-    const res = await post('/api/photo', { image, targets }, createEnv([review]))
+    const res = await post('/api/photo', { image, targets, words: [] }, createEnv([review]))
     expect(await res.json()).toEqual({ ...review, matched: ['動物'], score: 100 })
   })
   it('写真でなければ採点しない', async () => {
-    const res = await post('/api/photo', { image, targets }, createEnv([{ ...review, isPhoto: false }]))
-    expect(await res.json()).toMatchObject({ matched: [], score: 0 })
+    const res = await post(
+      '/api/photo',
+      { image, targets, words: [] },
+      createEnv([{ ...review, isPhoto: false }]),
+    )
+    expect(await res.json()).toMatchObject({ matched: [], score: 0, question: '' })
+  })
+  it('写真なのに質問がなければ聞き直す', async () => {
+    const env = createEnv([{ ...review, question: '' }, review])
+    expect(await (await post('/api/photo', { image, targets, words: [] }, env)).json()).toMatchObject({
+      question: '何が好き？',
+    })
   })
   it.each([
     ['お題なし', { targets: [] }],
@@ -59,12 +75,39 @@ describe('POST /api/photo', () => {
     ['JPEG 以外', { image: 'data:image/svg+xml;base64,AAAA' }],
   ])('%s は拒否して AI を呼ばない', async (_, patch) => {
     const env = createEnv([review])
-    expect((await post('/api/photo', { image, targets, ...patch }, env)).status).toBe(400)
+    expect((await post('/api/photo', { image, targets, words: [], ...patch }, env)).status).toBe(400)
     expect(env.AI.run).not.toHaveBeenCalled()
   })
   it('大きすぎる写真は拒否する', async () => {
     const big = 'data:image/jpeg;base64,' + 'A'.repeat(3 * 1024 * 1024)
-    expect((await post('/api/photo', { image: big, targets })).status).toBe(413)
+    expect((await post('/api/photo', { image: big, targets, words: [] })).status).toBe(413)
+  })
+})
+
+describe('POST /api/word', () => {
+  const body = { question: '何が好き？', answer: 'たい焼きかな' }
+  const lesson = { line: 'たい焼き……魚？', word: 'たい焼き', note: '甘い魚' }
+
+  it('答えから言葉を覚える', async () => {
+    const env = createEnv([{ ...lesson, isTaught: true }])
+    expect(await (await post('/api/word', body, env)).json()).toEqual(lesson)
+  })
+  it('答えにない言葉が返ってきたら, 答えをそのまま覚える', async () => {
+    const env = createEnv([{ ...lesson, isTaught: true, word: '鯛焼き' }])
+    expect(await (await post('/api/word', body, env)).json()).toMatchObject({ word: 'たい焼きかな' })
+  })
+  it('教えてもらえなければ何も覚えない', async () => {
+    const env = createEnv([{ ...lesson, isTaught: false }])
+    expect(await (await post('/api/word', body, env)).json()).toEqual({ ...lesson, word: '', note: '' })
+  })
+  it.each([
+    ['空の答え', { answer: ' ' }],
+    ['長すぎる答え', { answer: 'a'.repeat(41) }],
+    ['長すぎる質問', { question: 'a'.repeat(101) }],
+  ])('%s は拒否して AI を呼ばない', async (_, patch) => {
+    const env = createEnv([lesson])
+    expect((await post('/api/word', { ...body, ...patch }, env)).status).toBe(400)
+    expect(env.AI.run).not.toHaveBeenCalled()
   })
 })
 
@@ -76,7 +119,7 @@ describe('POST /api/chat', () => {
 
   it('会話の続きを返す', async () => {
     const env = createEnv([{ line: 'なに？' }])
-    const res = await post('/api/chat', { history, targets: ['神社'] }, env)
+    const res = await post('/api/chat', { history, targets: ['神社'], words: [] }, env)
     expect(await res.json()).toEqual({ line: 'なに？' })
     expect(env.AI.run.mock.calls[0][1].messages.map(({ role }) => role)).toEqual([
       'system',
@@ -86,13 +129,25 @@ describe('POST /api/chat', () => {
       'system',
     ])
   })
+  it('覚えた言葉を AI に伝える', async () => {
+    const env = createEnv([{ line: 'なに？' }])
+    await post('/api/chat', { history, targets: [], words: [{ word: 'たい焼き', note: '甘い魚' }] }, env)
+    expect(env.AI.run.mock.calls[0][1].messages[1].content).toContain('「たい焼き」(甘い魚)')
+  })
+  it.each([
+    ['説明のない言葉', [{ word: 'たい焼き' }]],
+    ['長すぎる言葉', [{ word: 'a'.repeat(41), note: 'a' }]],
+    ['多すぎる言葉', Array(11).fill({ word: 'a', note: 'a' })],
+  ])('%s は拒否する', async (_, words) => {
+    expect((await post('/api/chat', { history, targets: [], words })).status).toBe(400)
+  })
   it.each([
     ['空の会話', []],
     ['ガブの発言で終わる会話', history.slice(0, 1)],
     ['不正な役割', [{ role: 'system', text: 'a' }]],
     ['長すぎる発言', [{ role: 'user', text: 'a'.repeat(501) }]],
   ])('%s は拒否する', async (_, history) => {
-    expect((await post('/api/chat', { history, targets: [] })).status).toBe(400)
+    expect((await post('/api/chat', { history, targets: [], words: [] })).status).toBe(400)
   })
 })
 

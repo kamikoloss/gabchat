@@ -1,4 +1,4 @@
-import type { ChatMessage } from './api'
+import type { ChatMessage, Word } from './api'
 import type { Quota } from './quota'
 
 export interface LogMessage extends ChatMessage {
@@ -6,6 +6,8 @@ export interface LogMessage extends ChatMessage {
   photo?: string
   /** 写真への採点. ガブの感想に付く */
   result?: { score: number; matched: string[] }
+  /** 覚えた言葉. 教わったガブの返事に付く */
+  learned?: string
 }
 
 export interface State {
@@ -14,6 +16,10 @@ export interface State {
   targets: string[]
   /** 最近出たお題. 同じお題が続かないようにサーバーに渡す */
   recent: string[]
+  /** ガブに聞かれて, まだ答えていない質問. ないときは空 */
+  question: string
+  /** ガブが覚えた言葉. 新しいものほど後ろ */
+  words: Word[]
   /** 認められた写真の枚数と点数の合計 */
   count: number
   total: number
@@ -28,6 +34,8 @@ export const createState = (): State => ({
   log: [],
   targets: [],
   recent: [],
+  question: '',
+  words: [],
   count: 0,
   total: 0,
   quota: { day: '', photo: 0, chat: 0 },

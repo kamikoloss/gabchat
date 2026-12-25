@@ -1,8 +1,8 @@
 import { hc } from 'hono/client'
 import type { AppType } from '../../server/src/index'
-import type { ChatMessage, Reply, Review, Theme } from '../../server/src/gab'
+import type { ChatMessage, Lesson, Reply, Review, Theme, Word } from '../../server/src/gab'
 
-export type { ChatMessage, Reply, Review, Theme }
+export type { ChatMessage, Lesson, Reply, Review, Theme, Word }
 
 const TIMEOUT = 60_000
 
@@ -25,14 +25,20 @@ export async function fetchTheme(recent: string[]): Promise<Theme> {
   return (await res.json()) as Theme
 }
 
-export async function sendPhoto(image: string, targets: string[]): Promise<Review> {
-  const res = await client.api.photo.$post({ json: { image, targets } }, options())
+export async function sendPhoto(image: string, targets: string[], words: Word[]): Promise<Review> {
+  const res = await client.api.photo.$post({ json: { image, targets, words } }, options())
   check(res)
   return (await res.json()) as Review
 }
 
-export async function sendChat(history: ChatMessage[], targets: string[]): Promise<Reply> {
-  const res = await client.api.chat.$post({ json: { history, targets } }, options())
+export async function sendAnswer(question: string, answer: string): Promise<Lesson> {
+  const res = await client.api.word.$post({ json: { question, answer } }, options())
+  check(res)
+  return (await res.json()) as Lesson
+}
+
+export async function sendChat(history: ChatMessage[], targets: string[], words: Word[]): Promise<Reply> {
+  const res = await client.api.chat.$post({ json: { history, targets, words } }, options())
   check(res)
   return (await res.json()) as Reply
 }

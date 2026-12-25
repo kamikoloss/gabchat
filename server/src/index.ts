@@ -2,7 +2,17 @@ import type { Ai, RateLimit } from '@cloudflare/workers-types'
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { validator } from 'hono/validator'
-import { createTheme, reply, reviewPhoto, TARGET_COUNT, type ChatMessage } from './gab'
+import {
+  createTheme,
+  learnWord,
+  MAX_NOTE,
+  MAX_QUESTION,
+  reply,
+  reviewPhoto,
+  TARGET_COUNT,
+  type ChatMessage,
+  type Word,
+} from './gab'
 
 interface Bindings {
   AI: Ai
@@ -13,13 +23,31 @@ interface Bindings {
 const MAX_BODY = 2 * 1024 * 1024
 const MAX_TEXT = 500
 const MAX_TARGET = 40
+const MAX_ANSWER = 40
+const MAX_WORDS = 10
 const MAX_HISTORY = 20
 const MAX_RECENT = 30
+
+function parseText(value: unknown, maxLength: number): string | null {
+  return typeof value === 'string' && value.trim() !== '' && value.length <= maxLength ? value : null
+}
 
 function parseTexts(value: unknown, maxCount: number, maxLength: number): string[] | null {
   if (!Array.isArray(value) || value.length > maxCount) return null
   const isValid = value.every((v) => typeof v === 'string' && v.trim() !== '' && v.length <= maxLength)
   return isValid ? value : null
+}
+
+function parseWords(value: unknown): Word[] | null {
+  if (!Array.isArray(value) || value.length > MAX_WORDS) return null
+  const words: Word[] = []
+  for (const item of value) {
+    const word = parseText(item?.word, MAX_ANSWER)
+    const note = parseText(item?.note, MAX_NOTE)
+    if (!word || !note) return null
+    words.push({ word, note })
+  }
+  return words
 }
 
 function parseHistory(value: unknown): ChatMessage[] | null {
@@ -60,16 +88,31 @@ const app = new Hono<{ Bindings: Bindings }>()
     '/api/photo',
     validator('json', (body, c) => {
       const targets = parseTexts(body?.targets, TARGET_COUNT, MAX_TARGET)
+      const words = parseWords(body?.words)
       const image: unknown = body?.image
-      if (!targets?.length || typeof image !== 'string') return c.json({ error: 'invalid request' }, 400)
+      if (!targets?.length || !words || typeof image !== 'string')
+        return c.json({ error: 'invalid request' }, 400)
       if (!/^data:image\/jpeg;base64,[A-Za-z0-9+/]+=*$/.test(image)) {
         return c.json({ error: 'invalid request' }, 400)
       }
-      return { image, targets }
+      return { image, targets, words }
     }),
     async (c) => {
-      const { image, targets } = c.req.valid('json')
-      return c.json(await reviewPhoto(c.env.AI, image, targets), 200)
+      const { image, targets, words } = c.req.valid('json')
+      return c.json(await reviewPhoto(c.env.AI, image, targets, words), 200)
+    },
+  )
+  /** 質問に答えて, 言葉を教える */
+  .post(
+    '/api/word',
+    validator('json', (body, c) => {
+      const question = parseText(body?.question, MAX_QUESTION)
+      const answer = parseText(body?.answer, MAX_ANSWER)
+      return question && answer ? { question, answer } : c.json({ error: 'invalid request' }, 400)
+    }),
+    async (c) => {
+      const { question, answer } = c.req.valid('json')
+      return c.json(await learnWord(c.env.AI, question, answer), 200)
     },
   )
   /** 話しかける */
@@ -78,11 +121,14 @@ const app = new Hono<{ Bindings: Bindings }>()
     validator('json', (body, c) => {
       const history = parseHistory(body?.history)
       const targets = parseTexts(body?.targets, TARGET_COUNT, MAX_TARGET)
-      return history && targets ? { history, targets } : c.json({ error: 'invalid request' }, 400)
+      const words = parseWords(body?.words)
+      return history && targets && words
+        ? { history, targets, words }
+        : c.json({ error: 'invalid request' }, 400)
     }),
     async (c) => {
-      const { history, targets } = c.req.valid('json')
-      return c.json(await reply(c.env.AI, history, targets), 200)
+      const { history, targets, words } = c.req.valid('json')
+      return c.json(await reply(c.env.AI, history, targets, words), 200)
     },
   )
 
