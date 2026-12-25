@@ -251,7 +251,7 @@ main::before {
 }
 
 /* 顔がいつも見えるように, 上を基準に置いて, 下はセリフ枠に隠す */
-.gab {
+.scene .gab {
   position: absolute;
   top: 0.5rem;
   left: 50%;
@@ -259,13 +259,13 @@ main::before {
   transform: translateX(-50%);
 }
 
-.gab .body {
+.scene .gab .body {
   position: relative;
   transform-origin: 50% 100%;
   animation: nod 0.35s ease-out;
 }
 
-.gab img {
+.scene .gab img {
   display: block;
   width: 100%;
 }
@@ -631,7 +631,7 @@ button:disabled {
 
 /* キーボードが開いて低くなったとき. 顔とセリフを優先する */
 @media (max-height: 34rem) {
-  .gab {
+  .scene .gab {
     top: 0.25rem;
     width: 62dvh;
   }
