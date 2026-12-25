@@ -1,4 +1,4 @@
-import type { ChatMessage } from './api'
+import type { ChatMessage, Word } from './api'
 import type { Quota } from './quota'
 
 export interface LogMessage extends ChatMessage {
@@ -8,13 +8,6 @@ export interface LogMessage extends ChatMessage {
   result?: { score: number; matched: string[] }
   /** 覚えた言葉. 教わったガブの返事に付く */
   learned?: string
-}
-
-/** ガブが覚えた言葉 */
-export interface Word {
-  word: string
-  /** ガブなりの理解 */
-  note: string
 }
 
 export interface State {

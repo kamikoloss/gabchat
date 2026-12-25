@@ -6,6 +6,7 @@ import { shrinkPhoto } from './photo'
 import { getLeft, getLeftPercent, getMinutesToReset, spend, type QuotaKind } from './quota'
 import { getSky } from './sky'
 import { loadState, saveState, type LogMessage } from './storage'
+import { pickWords } from './words'
 
 const GREETING = '通信できてるかな？はじめまして。私はガブ！地球についての調査をしているの。'
 /** 枠を使い切ったときのセリフ. AI は呼ばない */
@@ -239,7 +240,11 @@ async function onPickPhoto(): Promise<void> {
   add({ role: 'user', text: `(「${asked.join('・')}」の写真を送った)`, photo: photo.keep })
   showPhoto(photo.keep)
   void run('この写真、どう？', async () => {
-    const { line, isPhoto, matched, score, question } = await sendPhoto(photo.send, asked)
+    const { line, isPhoto, matched, score, question } = await sendPhoto(
+      photo.send,
+      asked,
+      pickWords(state.words),
+    )
     state.quota = spend(state.quota, 'photo')
     if (matched.length > 0) {
       state.targets = []
@@ -289,7 +294,7 @@ function onSubmit(event: Event): void {
   // やり直すまでに会話が進んでも, この発言への返事をもらう
   const history = getHistory()
   void run(text, async () => {
-    const { line } = await sendChat(history, state.targets)
+    const { line } = await sendChat(history, state.targets, pickWords(state.words, text))
     state.quota = spend(state.quota, 'chat')
     speak({ role: 'gab', text: line }, ...getEmptyMessages('chat'))
   })

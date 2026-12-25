@@ -91,13 +91,15 @@ export interface Review extends Reply {
   question: string
 }
 
-/** 質問の答えから覚えた言葉 */
-export interface Lesson extends Reply {
-  /** 言葉を教えてもらえなかったら空 */
+/** ガブが覚えた言葉 */
+export interface Word {
   word: string
   /** ガブなりの理解. 少しズレていることもある */
   note: string
 }
+
+/** 質問の答えへの返事. 言葉を教えてもらえなかったら word と note は空 */
+export type Lesson = Reply & Word
 
 type Content = string | ({ type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } })[]
 
@@ -178,8 +180,17 @@ targets: お題 ${TARGET_COUNT} つ`
   )
 }
 
+/** 教わった言葉を使わせる指示. なければ空 */
+function getWordMessages(words: Word[]): Message[] {
+  if (words.length === 0) return []
+  const list = words.map(({ word, note }) => `「${word}」(${note})`).join('、')
+  const content = `相手から教わった言葉: ${list}
+話につなげられそうなら、このうちひとつを、もう使いこなしているつもりで得意げに混ぜる。意味や使い方は少しズレていていい。かっこの中は自分だけの理解なので、そのまま読み上げない`
+  return [{ role: 'system', content }]
+}
+
 /** 写真を見て, 感想を言って採点する */
-export function reviewPhoto(ai: Ai, image: string, targets: string[]): Promise<Review> {
+export function reviewPhoto(ai: Ai, image: string, targets: string[], words: Word[]): Promise<Review> {
   const text = `頼んでいたお題${targets.map((target) => `「${target}」`).join('')}に対して、この写真が届いた。
 isPhoto: 実際に撮った写真なら true。イラスト、CG、スクリーンショットなら false
 matched: 写真にはっきり写っているお題。お題の文字のまま入れる。なければ空
@@ -203,7 +214,7 @@ question: 感想に続けて言う、相手に地球の言葉をひとつ教わ�
     question: STRING,
   }
   return ask(
-    () => run(ai, [{ role: 'user', content }], properties),
+    () => run(ai, [...getWordMessages(words), { role: 'user', content }], properties),
     (text) => {
       const { line, isPhoto, matched, score, question } = parseJson(text) ?? {}
       if (!isText(line) || typeof isPhoto !== 'boolean') return null
@@ -250,7 +261,7 @@ line: 答えへの返事。教えてもらった言葉を必ず入れて、ど�
 }
 
 /** ふつうの会話. history の最後が相手の発言 */
-export function reply(ai: Ai, history: ChatMessage[], targets: string[]): Promise<Reply> {
+export function reply(ai: Ai, history: ChatMessage[], targets: string[], words: Word[]): Promise<Reply> {
   const messages = history.map(({ role, text }): Message => ({
     role: role === 'gab' ? 'assistant' : 'user',
     content: text,
@@ -258,6 +269,7 @@ export function reply(ai: Ai, history: ChatMessage[], targets: string[]): Promis
   if (targets.length > 0) {
     messages.unshift({ role: 'system', content: `いま相手に頼んでいる写真のお題: ${targets.join('、')}` })
   }
+  messages.unshift(...getWordMessages(words))
   messages.push({ role: 'system', content: `最後の発言に返事をする。\nline: セリフ` })
   return ask(
     () => run(ai, messages, { line: STRING }),
