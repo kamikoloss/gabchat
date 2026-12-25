@@ -567,7 +567,8 @@ footer {
   gap: 0.5rem;
 }
 
-.actions .primary {
+.actions .primary,
+.actions .wide {
   flex: 1;
 }
 

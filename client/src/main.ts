@@ -1,4 +1,4 @@
-import { fetchTheme, sendChat, sendPhoto, TooManyRequestsError, type ChatMessage } from './api'
+import { fetchTheme, sendAnswer, sendChat, sendPhoto, TooManyRequestsError, type ChatMessage } from './api'
 import { createDialogue, type Line } from './dialogue'
 import { h } from './dom'
 import { createFigure } from './figure'
@@ -13,15 +13,20 @@ const EMPTY_LINES: Record<QuotaKind, string> = {
   photo: '……今日の画像用の帯域、使い切ったみたい。続きは回復してから。ちゃんと歩いてえらいじゃん。',
   chat: '……あれ、声が遠い。会話用の帯域がもうないみたい。回復したらまた話そ。',
 }
+/** 質問に答えてもらえなかったときのセリフ. AI は呼ばない */
+const SKIP_LINE = '……ふーん、内緒なんだ。べつにいいけど。'
 /** 残り時間の表示を直す間隔 (ミリ秒) */
 const TICK = 10_000
 /** サーバーが受け付ける上限に合わせる */
 const MAX_HISTORY = 20
 const MAX_RECENT = 30
 const MAX_TEXT = 500
+const MAX_ANSWER = 40
 
 const state = loadState()
 let isBusy = false
+/** 質問のセリフが出たか. 感想を読んでいる間は, まだ答えられないようにする */
+let isAsked = false
 
 const figure = createFigure()
 const dialogue = createDialogue()
@@ -51,16 +56,15 @@ const photoButton = h(
   '写真を見せる',
 )
 const changeButton = h('button', { type: 'button', onclick: onAskTheme }, 'ほかのお題')
+const skipButton = h('button', { type: 'button', class: 'wide', onclick: onSkip }, '教えない')
 const input = h('input', {
   type: 'text',
-  'aria-label': 'ガブに話しかける',
-  maxlength: MAX_TEXT,
   autocomplete: 'off',
   enterkeyhint: 'send',
 })
-const sendButton = h('button', { type: 'submit' }, '送る')
+const sendButton = h('button', { type: 'submit' })
 
-function createLogItem({ role, text, photo, result }: LogMessage): HTMLElement {
+function createLogItem({ role, text, photo, result, learned }: LogMessage): HTMLElement {
   return h(
     'li',
     { class: role },
@@ -76,6 +80,7 @@ function createLogItem({ role, text, photo, result }: LogMessage): HTMLElement {
           result.matched.length > 0 ? result.matched.join('・') : 'お題とちがう',
         )
       : null,
+    learned ? h('div', { class: 'result' }, `「${learned}」を覚えた`) : null,
   )
 }
 
@@ -108,13 +113,23 @@ const toLine = ({ text }: LogMessage): Line => ({
   name: 'ガブ',
   text,
   isVoice: true,
-  onStart: figure.nod,
+  onStart: () => {
+    figure.nod()
+    if (text !== state.question) return
+    isAsked = true
+    update()
+  },
 })
+
+const toLines = (message: LogMessage): Line[] => [
+  toLine(message),
+  ...(message.learned ? [{ name: '調査メモ', text: `ガブは「${message.learned}」を覚えた！` }] : []),
+]
 
 /** ガブが続けて話す. 2 つめからは, 押すと進む */
 function speak(...messages: LogMessage[]): void {
   add(...messages)
-  dialogue.show(...messages.map(toLine))
+  dialogue.show(...messages.flatMap(toLines))
 }
 
 /** 枠を使い切ったときに足すセリフ */
@@ -135,21 +150,30 @@ function updateQuota(): void {
 /** セリフ以外の表示を今の状態に合わせる */
 function update(): void {
   const hasTheme = state.targets.length > 0
+  const isAsking = state.question !== ''
   const photoLeft = getLeft(state.quota, 'photo')
   const chatLeft = getLeft(state.quota, 'chat')
   count.textContent = `調査 ${state.count}件 / ${state.total}点`
   targets.replaceChildren(...state.targets.map((target) => h('li', {}, target)))
   targets.hidden = !hasTheme
-  themeButton.hidden = hasTheme
-  photoButton.hidden = !hasTheme
-  changeButton.hidden = !hasTheme
+  themeButton.hidden = hasTheme || isAsking
+  photoButton.hidden = !hasTheme || isAsking
+  changeButton.hidden = !hasTheme || isAsking
+  skipButton.hidden = !isAsking
   // 写真を送れないのにお題だけもらっても困るので, お題も写真の枠に合わせる
   themeButton.disabled = photoButton.disabled = isBusy || photoLeft === 0
   // お題の出し直しは会話 1 回分
   changeButton.disabled = isBusy || photoLeft === 0 || chatLeft === 0
-  sendButton.disabled = isBusy || chatLeft === 0
-  input.disabled = chatLeft === 0
-  input.placeholder = chatLeft === 0 ? '会話の枠は 0:00 に回復' : 'ガブに話しかける'
+  // 質問に答えるのは写真の続きなので, 会話の枠がなくてもできる
+  const canTalk = isAsking ? isAsked : chatLeft > 0
+  const label = isAsking ? 'ガブに言葉を教える' : 'ガブに話しかける'
+  skipButton.disabled = isBusy || !isAsked
+  sendButton.disabled = isBusy || !canTalk
+  sendButton.textContent = isAsking ? '教える' : '送る'
+  input.disabled = !canTalk
+  input.maxLength = isAsking ? MAX_ANSWER : MAX_TEXT
+  input.ariaLabel = label
+  input.placeholder = canTalk ? label : isAsking ? 'ガブが話している' : '会話の枠は 0:00 に回復'
   world.dataset.sky = getSky()
   updateQuota()
 }
@@ -215,7 +239,7 @@ async function onPickPhoto(): Promise<void> {
   add({ role: 'user', text: `(「${asked.join('・')}」の写真を送った)`, photo: photo.keep })
   showPhoto(photo.keep)
   void run('この写真、どう？', async () => {
-    const { line, isPhoto, matched, score } = await sendPhoto(photo.send, asked)
+    const { line, isPhoto, matched, score, question } = await sendPhoto(photo.send, asked)
     state.quota = spend(state.quota, 'photo')
     if (matched.length > 0) {
       state.targets = []
@@ -224,15 +248,42 @@ async function onPickPhoto(): Promise<void> {
     }
     const result = isPhoto ? { score, matched } : undefined
     showPhoto(photo.keep, result)
-    speak({ role: 'gab', text: line, result }, ...getEmptyMessages('photo'))
+    const review: LogMessage = { role: 'gab', text: line, result }
+    if (!question) return speak(review, ...getEmptyMessages('photo'))
+    state.question = question
+    isAsked = false
+    speak(review, { role: 'gab', text: question })
   })
+}
+
+/** 質問に答える. 枠は減らない */
+function teach(answer: string): void {
+  const { question } = state
+  add({ role: 'user', text: answer })
+  void run(answer, async () => {
+    const { line, word, note } = await sendAnswer(question, answer)
+    state.question = ''
+    // 同じ言葉をまた教わったら, 新しい理解に置きかえる
+    if (word) state.words = [...state.words.filter((known) => known.word !== word), { word, note }]
+    speak({ role: 'gab', text: line, learned: word || undefined }, ...getEmptyMessages('photo'))
+  })
+}
+
+function onSkip(): void {
+  if (isBusy) return
+  toggleLog(false)
+  state.question = ''
+  add({ role: 'user', text: '教えない' })
+  speak({ role: 'gab', text: SKIP_LINE }, ...getEmptyMessages('photo'))
+  update()
 }
 
 function onSubmit(event: Event): void {
   event.preventDefault()
   const text = input.value.trim()
-  if (!text || isBusy || getLeft(state.quota, 'chat') === 0) return
+  if (!text || isBusy || sendButton.disabled) return
   input.value = ''
+  if (state.question) return teach(text)
   add({ role: 'user', text })
   showPhoto()
   // やり直すまでに会話が進んでも, この発言への返事をもらう
@@ -274,7 +325,7 @@ document
     h(
       'footer',
       {},
-      h('div', { class: 'actions' }, themeButton, photoButton, changeButton),
+      h('div', { class: 'actions' }, themeButton, photoButton, changeButton, skipButton),
       file,
       h('form', { onsubmit: onSubmit }, input, sendButton),
     ),

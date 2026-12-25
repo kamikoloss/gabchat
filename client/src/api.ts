@@ -1,8 +1,8 @@
 import { hc } from 'hono/client'
 import type { AppType } from '../../server/src/index'
-import type { ChatMessage, Reply, Review, Theme } from '../../server/src/gab'
+import type { ChatMessage, Lesson, Reply, Review, Theme } from '../../server/src/gab'
 
-export type { ChatMessage, Reply, Review, Theme }
+export type { ChatMessage, Lesson, Reply, Review, Theme }
 
 const TIMEOUT = 60_000
 
@@ -29,6 +29,12 @@ export async function sendPhoto(image: string, targets: string[]): Promise<Revie
   const res = await client.api.photo.$post({ json: { image, targets } }, options())
   check(res)
   return (await res.json()) as Review
+}
+
+export async function sendAnswer(question: string, answer: string): Promise<Lesson> {
+  const res = await client.api.word.$post({ json: { question, answer } }, options())
+  check(res)
+  return (await res.json()) as Lesson
 }
 
 export async function sendChat(history: ChatMessage[], targets: string[]): Promise<Reply> {

@@ -9,6 +9,10 @@ const ATTEMPTS = 2
 /** 1 回に出すお題の数 */
 export const TARGET_COUNT = 3
 
+/** 質問と, 覚えた言葉の説明の長さ. 次にクライアントから送られてくるので, 受け付ける長さにもなる */
+export const MAX_QUESTION = 100
+export const MAX_NOTE = 60
+
 /** お題の種類. 任せきりにするとポストとマンホールばかりになるので, 毎回くじで選ぶ */
 const THEME_KINDS = [
   '特定の色のもの',
@@ -23,6 +27,20 @@ const THEME_KINDS = [
   '並んでいる物',
   '誰かが手入れしている物',
   '景色や場所',
+]
+
+/** 写真を見て聞くことの種類. 任せきりにすると食べ物ばかり聞くので, 毎回くじで選ぶ */
+const QUESTION_KINDS = [
+  '食べ物や飲み物',
+  '遊び',
+  '家族、友達、近所の人',
+  '行ったことのある場所',
+  '生き物',
+  '持ち物や宝物',
+  '乗り物や道具',
+  '聞こえる音や歌',
+  '子どもの頃に好きだったもの',
+  '習慣や行事',
 ]
 
 /** ガブの設定. もとは https://github.com/kamikoloss/gpts-gab の instructions.md */
@@ -69,6 +87,16 @@ export interface Review extends Reply {
   matched: string[]
   /** 0〜100 */
   score: number
+  /** 写真をきっかけに, 言葉をひとつ教わる質問. 写真でなければ空 */
+  question: string
+}
+
+/** 質問の答えから覚えた言葉 */
+export interface Lesson extends Reply {
+  /** 言葉を教えてもらえなかったら空 */
+  word: string
+  /** ガブなりの理解. 少しズレていることもある */
+  note: string
 }
 
 type Content = string | ({ type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } })[]
@@ -123,18 +151,16 @@ function parseJson(text: string): Record<string, unknown> | null {
 
 const isText = (value: unknown): value is string => typeof value === 'string' && value.trim() !== ''
 
-function pickKinds(): string[] {
-  const kinds = [...THEME_KINDS]
-  return Array.from(
-    { length: TARGET_COUNT },
-    () => kinds.splice(Math.floor(Math.random() * kinds.length), 1)[0],
-  )
+/** くじで count 個選ぶ */
+function draw(kinds: string[], count: number): string[] {
+  const rest = [...kinds]
+  return Array.from({ length: count }, () => rest.splice(Math.floor(Math.random() * rest.length), 1)[0])
 }
 
 /** お題を出す. recent は最近出したお題で, 同じものを避ける */
 export function createTheme(ai: Ai, recent: string[]): Promise<Theme> {
   const content = `相手に撮ってきてほしい写真のお題を ${TARGET_COUNT} つ考えて、頼むセリフを言う。相手はこれから外を歩いて、どれかひとつを撮ってくる。
-- 1 つずつ、次の種類から選ぶ: ${pickKinds().join(' / ')}
+- 1 つずつ、次の種類から選ぶ: ${draw(THEME_KINDS, TARGET_COUNT).join(' / ')}
 - 日本の普通の街を 30 分歩けば見つかるものにする。季節、天気、行事に左右されるもの (虹、水たまり、縁日など) は避ける
 - 外の道から撮れるものにする。店や家の中のもの、知らない人は避ける
 - お題は 15 文字以内の名詞
@@ -158,7 +184,13 @@ export function reviewPhoto(ai: Ai, image: string, targets: string[]): Promise<R
 isPhoto: 実際に撮った写真なら true。イラスト、CG、スクリーンショットなら false
 matched: 写真にはっきり写っているお題。お題の文字のまま入れる。なければ空
 score: お題との合い具合を 0〜100 で採点する。ひとつもなければ 30 以下。2 つ以上合っていたらボーナスで高くする
-line: 写真に写っている具体的なものに触れた感想。点数は言わない。写真でなければ、少し怒って写真を頼む。お題と違ったら、感想のあとにそのことを言う`
+line: 写真に写っている具体的なものに触れた感想。点数は言わない。写真でなければ、少し怒って写真を頼む。お題と違ったら、感想のあとにそのことを言う
+question: 感想に続けて言う、相手に地球の言葉をひとつ教わる質問。写真でなければ空
+- 「${draw(QUESTION_KINDS, 1)[0]}」について、相手の好みや思い出、暮らしを聞く。写真に写っているものからつなげる
+- 名詞ひとつで答えられることを聞く。「はい」「いいえ」で答えられることや、理由、気持ちは聞かない
+- 地球の一般的な知識ではなく、相手本人にしか答えられないことを聞く。「何て呼ぶの」「何て名前」とは聞かない
+- 例: 「この坂をのぼりきったら食べたいものって、何？」「こういう公園では、何をして遊ぶのがいちばん楽しいの？」
+- 60 文字以内で、質問はひとつだけ`
   const content: Content = [
     { type: 'text', text },
     { type: 'image_url', image_url: { url: image } },
@@ -168,20 +200,50 @@ line: 写真に写っている具体的なものに触れた感想。点数は�
     matched: STRINGS,
     score: { type: 'integer' },
     line: STRING,
+    question: STRING,
   }
   return ask(
     () => run(ai, [{ role: 'user', content }], properties),
     (text) => {
-      const { line, isPhoto, matched, score } = parseJson(text) ?? {}
+      const { line, isPhoto, matched, score, question } = parseJson(text) ?? {}
       if (!isText(line) || typeof isPhoto !== 'boolean') return null
       if (!Array.isArray(matched) || typeof score !== 'number' || !Number.isFinite(score)) return null
-      if (!isPhoto) return { line, isPhoto, matched: [], score: 0 }
+      if (!isPhoto) return { line, isPhoto, matched: [], score: 0, question: '' }
+      if (!isText(question) || question.trim().length > MAX_QUESTION) return null
       return {
         line,
         isPhoto,
         // お題にない言葉が混ざることがあるので, 出したお題だけを残す
         matched: targets.filter((target) => matched.includes(target)),
         score: Math.round(Math.min(100, Math.max(0, score))),
+        question: question.trim(),
+      }
+    },
+  )
+}
+
+/** 質問の答えを聞いて, 言葉を覚える */
+export function learnWord(ai: Ai, question: string, answer: string): Promise<Lesson> {
+  const content = `言葉を教えてもらう質問をしたら、相手が答えた。
+質問: ${question}
+答え: ${answer}
+isTaught: 質問の答えになる言葉があれば true。「知らん」「なんでもいい」「特にない」のように、答えていなければ false
+word: 答えの中で、教えてもらった言葉。答えに書いてあるとおりに抜き出す。isTaught が false なら空
+note: その言葉を、質問とのつながりから自分なりに理解した短い説明。20 文字くらいの名詞句。isTaught が false なら空
+line: 答えへの返事。教えてもらった言葉を必ず入れて、どんなものかを少しズレて想像する。質問は返さない。isTaught が false なら、そっけなくあきらめる`
+  const properties = { isTaught: { type: 'boolean' }, word: STRING, note: STRING, line: STRING }
+  return ask(
+    () => run(ai, [{ role: 'user', content }], properties),
+    (text) => {
+      const { line, isTaught, word, note } = parseJson(text) ?? {}
+      if (!isText(line) || typeof isTaught !== 'boolean') return null
+      if (!isTaught) return { line, word: '', note: '' }
+      if (!isText(word) || !isText(note)) return null
+      return {
+        line,
+        // 言い換えられることがあるので, 答えにない言葉なら答えをそのまま覚える
+        word: answer.includes(word.trim()) ? word.trim() : answer.trim(),
+        note: note.trim().slice(0, MAX_NOTE),
       }
     },
   )

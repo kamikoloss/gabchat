@@ -2,7 +2,15 @@ import type { Ai, RateLimit } from '@cloudflare/workers-types'
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { validator } from 'hono/validator'
-import { createTheme, reply, reviewPhoto, TARGET_COUNT, type ChatMessage } from './gab'
+import {
+  createTheme,
+  learnWord,
+  MAX_QUESTION,
+  reply,
+  reviewPhoto,
+  TARGET_COUNT,
+  type ChatMessage,
+} from './gab'
 
 interface Bindings {
   AI: Ai
@@ -13,8 +21,13 @@ interface Bindings {
 const MAX_BODY = 2 * 1024 * 1024
 const MAX_TEXT = 500
 const MAX_TARGET = 40
+const MAX_ANSWER = 40
 const MAX_HISTORY = 20
 const MAX_RECENT = 30
+
+function parseText(value: unknown, maxLength: number): string | null {
+  return typeof value === 'string' && value.trim() !== '' && value.length <= maxLength ? value : null
+}
 
 function parseTexts(value: unknown, maxCount: number, maxLength: number): string[] | null {
   if (!Array.isArray(value) || value.length > maxCount) return null
@@ -70,6 +83,19 @@ const app = new Hono<{ Bindings: Bindings }>()
     async (c) => {
       const { image, targets } = c.req.valid('json')
       return c.json(await reviewPhoto(c.env.AI, image, targets), 200)
+    },
+  )
+  /** 質問に答えて, 言葉を教える */
+  .post(
+    '/api/word',
+    validator('json', (body, c) => {
+      const question = parseText(body?.question, MAX_QUESTION)
+      const answer = parseText(body?.answer, MAX_ANSWER)
+      return question && answer ? { question, answer } : c.json({ error: 'invalid request' }, 400)
+    }),
+    async (c) => {
+      const { question, answer } = c.req.valid('json')
+      return c.json(await learnWord(c.env.AI, question, answer), 200)
     },
   )
   /** 話しかける */
