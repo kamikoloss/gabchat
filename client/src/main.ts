@@ -12,7 +12,15 @@ import { createDialogue, type Line } from './dialogue'
 import { h } from './dom'
 import { createFigure } from './figure'
 import { shrinkPhoto } from './photo'
-import { getLeft, getLeftPercent, getMinutesToReset, spend, type QuotaKind } from './quota'
+import {
+  getLeft,
+  getLeftPercent,
+  getMinutesToReset,
+  getToday,
+  isRecovered,
+  spend,
+  type QuotaKind,
+} from './quota'
 import { getSky } from './sky'
 import { loadState, saveState, type LogMessage } from './storage'
 import { pickWords } from './words'
@@ -23,6 +31,10 @@ const EMPTY_LINES: Record<QuotaKind, string> = {
   photo: '……今日の画像用の帯域、使い切ったみたい。続きは回復してから。ちゃんと歩いてえらいじゃん。',
   chat: '……あれ、声が遠い。会話用の帯域がもうないみたい。回復したらまた話そ。',
 }
+/** 枠が回復して最初のセリフ. AI は呼ばない */
+const RECOVERED_LINE = '……あ、つながった。帯域、回復したみたい。今日も地球のこと、見せてよ。'
+/** 同じく, お題の写真をまだもらっていないとき */
+const RECOVERED_THEME_LINE = '……あ、つながった。帯域、回復したみたい。お題の写真、まだ待ってるんだけど。'
 /** 質問に答えてもらえなかったときのセリフ. AI は呼ばない */
 const SKIP_LINE = '……ふーん、内緒なんだ。べつにいいけど。'
 /** 残り時間の表示を直す間隔 (ミリ秒) */
@@ -357,10 +369,37 @@ function onSubmit(event: Event): void {
   })
 }
 
-/** 前回の続きから始める. 返事をもらえないまま閉じていたら, 最後のガブのセリフに戻る */
+/** 枠が回復していたら数え直して true を返す. 回復 1 回につき 1 度だけ true になる */
+function takeRecovery(): boolean {
+  if (!isRecovered(state.quota)) return false
+  state.quota = getToday(state.quota)
+  saveState(state)
+  return true
+}
+
+/** 枠が回復して最初のあいさつ. 前回の写真は片付ける */
+function greetRecovered(): void {
+  showPhoto()
+  speak({ role: 'gab', text: state.targets.length > 0 ? RECOVERED_THEME_LINE : RECOVERED_LINE })
+}
+
+/** 開いたままでも, 0:00 に枠が戻り, 時間帯で空が変わる */
+function refresh(): void {
+  // 返事や答えを待っているときと, やり直すボタンが出ているときは, あいさつで上書きしない
+  const isIdle = !isBusy && !state.question && state.log.at(-1)?.role === 'gab'
+  if (takeRecovery() && isIdle) greetRecovered()
+  update()
+}
+
+/**
+ * 前回の続きから始める. 枠が回復していたら, 前回のセリフの代わりにあいさつする.
+ * 返事をもらえないまま閉じていたら, 最後のガブのセリフに戻る
+ */
 function resume(): void {
   const last = state.log.findLastIndex(({ role }) => role === 'gab')
   if (last < 0) return speak({ role: 'gab', text: GREETING })
+  // 質問に答えていなければ, 答えられるように質問から始める
+  if (takeRecovery() && !state.question) return greetRecovered()
   const said = state.log.slice(0, last).findLastIndex(({ role }) => role === 'user')
   const replies = state.log.slice(said + 1, last + 1)
   showPhoto(state.log[said]?.photo, replies.find(({ result }) => result)?.result)
@@ -410,6 +449,5 @@ world.append(
 openPanel(null)
 update()
 resume()
-// 開いたままでも, 0:00 に枠が戻り, 時間帯で空が変わる
-setInterval(update, TICK)
-document.addEventListener('visibilitychange', update)
+setInterval(refresh, TICK)
+document.addEventListener('visibilitychange', refresh)

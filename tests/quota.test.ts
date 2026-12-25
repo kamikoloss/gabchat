@@ -1,5 +1,14 @@
 import { expect, it } from 'vitest'
-import { getLeft, getLeftPercent, getMinutesToReset, QUOTA, spend, type Quota } from '../client/src/quota'
+import {
+  getLeft,
+  getLeftPercent,
+  getMinutesToReset,
+  getToday,
+  isRecovered,
+  QUOTA,
+  spend,
+  type Quota,
+} from '../client/src/quota'
 
 const now = new Date(2026, 11, 31, 23, 29, 30)
 const empty: Quota = { day: '', photo: 0, chat: 0 }
@@ -25,4 +34,13 @@ it('0:00 に回復する', () => {
   expect(getLeftPercent(quota, tomorrow)).toBe(100)
   expect(spend(quota, 'photo', tomorrow)).toEqual({ day: '2027-1-1', photo: 1, chat: 0 })
   expect(getMinutesToReset(tomorrow)).toBe(24 * 60)
+})
+
+it('回復したことは, 数え直すまでの間だけわかる', () => {
+  const tomorrow = new Date(2027, 0, 1)
+  const quota = spendAll(empty, 'chat')
+  expect(isRecovered(empty, now)).toBe(false)
+  expect(isRecovered(quota, now)).toBe(false)
+  expect(isRecovered(quota, tomorrow)).toBe(true)
+  expect(isRecovered(getToday(quota, tomorrow), tomorrow)).toBe(false)
 })
