@@ -7,6 +7,7 @@ import {
   type ChatMessage,
   type Word,
 } from './api'
+import { readSave, type SaveItem } from './debug'
 import { createDialogue, type Line } from './dialogue'
 import { h } from './dom'
 import { createFigure } from './figure'
@@ -31,6 +32,8 @@ const MAX_HISTORY = 20
 const MAX_RECENT = 30
 const MAX_TEXT = 500
 const MAX_ANSWER = 40
+/** 保存データの表示で, 最初から開いておく行数 */
+const MAX_OPEN_LINES = 12
 
 const state = loadState()
 let isBusy = false
@@ -54,13 +57,17 @@ const scene = h(
   h('div', { class: 'front' }, h('div', { class: 'props' }, targets, photoCard), dialogue.element),
 )
 const world = h('main')
-type Panel = 'log' | 'words'
+type Panel = 'log' | 'words' | 'save'
 const panel = h('ol', { class: 'panel', hidden: true })
-const PANEL_LABELS: Record<Panel, string> = { words: '単語帳', log: '記録' }
+const PANEL_LABELS: Record<Panel, string> = { words: '単語帳', log: '記録', save: 'データ' }
 let opened: Panel | null = null
 const createPanelButton = (kind: Panel) =>
   h('button', { type: 'button', onclick: () => openPanel(opened === kind ? null : kind) })
-const panelButtons = { words: createPanelButton('words'), log: createPanelButton('log') }
+const panelButtons = {
+  words: createPanelButton('words'),
+  log: createPanelButton('log'),
+  save: createPanelButton('save'),
+}
 
 const file = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: onPickPhoto })
 const themeButton = h('button', { type: 'button', class: 'primary', onclick: onAskTheme }, 'お題ちょうだい')
@@ -98,11 +105,28 @@ function createLogItem({ role, text, photo, result, learned }: LogMessage): HTML
   )
 }
 
+/** 長いものは畳んでおく */
+const createSaveItem = ({ name, detail, text }: SaveItem): HTMLElement =>
+  h(
+    'li',
+    { class: 'save' },
+    h('div', { class: 'name' }, name),
+    text
+      ? h(
+          'details',
+          { open: text.split('\n').length <= MAX_OPEN_LINES },
+          h('summary', {}, detail),
+          h('pre', {}, text),
+        )
+      : h('p', {}, detail),
+  )
+
 const createWordItem = ({ word, note }: Word): HTMLElement =>
   h('li', { class: 'gab' }, h('div', { class: 'name' }, word), h('p', {}, note))
 
 function createPanelItems(kind: Panel): HTMLElement[] {
   if (kind === 'log') return state.log.map(createLogItem)
+  if (kind === 'save') return readSave().map(createSaveItem)
   if (state.words.length > 0) return state.words.map(createWordItem)
   return [
     h(
@@ -114,16 +138,17 @@ function createPanelItems(kind: Panel): HTMLElement[] {
   ]
 }
 
-/** 記録か単語帳を開く. null でメイン画面に戻る. 上のメニューと下の操作はどれでも同じ */
+/** 記録, 単語帳, 保存データのどれかを開く. null でメイン画面に戻る. 上のメニューと下の操作はどれでも同じ */
 function openPanel(kind: Panel | null): void {
   opened = kind
   panel.replaceChildren(...(kind ? createPanelItems(kind) : []))
   panel.hidden = !kind
   scene.hidden = Boolean(kind)
-  for (const key of ['words', 'log'] as const) {
+  for (const key of ['words', 'log', 'save'] as const) {
     panelButtons[key].textContent = key === kind ? 'もどる' : PANEL_LABELS[key]
   }
-  panel.scrollTop = panel.scrollHeight
+  // 会話と言葉は新しいものが下にある. 保存データは上から読む
+  panel.scrollTop = kind === 'save' ? 0 : panel.scrollHeight
 }
 
 /** ガブに見せている写真. 採点が済むと点が付く */
@@ -362,6 +387,7 @@ document
         h('div', {}, h('h1', {}, 'GABCHAT'), count),
         panelButtons.words,
         panelButtons.log,
+        panelButtons.save,
       ),
     ),
     world,

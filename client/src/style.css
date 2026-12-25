@@ -120,12 +120,14 @@ ol {
 }
 
 .menu div {
-  flex: 1;
+  flex: 1 1 auto;
 }
 
+/* 幅が足りないときは, 題名より先に文字の幅まで縮む */
 .menu button {
-  min-width: 5rem;
-  padding: 0 0.5rem;
+  flex: 0 1000 5rem;
+  min-width: max-content;
+  padding: 0 0.25rem;
 }
 
 h1 {
@@ -535,6 +537,32 @@ main::before {
 .panel .user .name {
   right: 0.75rem;
   left: auto;
+}
+
+/* 保存データ. 字下げを保って, 長い行は折り返す */
+.panel .save {
+  width: 100%;
+  max-width: none;
+}
+
+.save summary,
+.save p {
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.save summary {
+  cursor: pointer;
+}
+
+.save pre {
+  margin: 0.25rem 0 0;
+  font:
+    0.8125rem/1.5 ui-monospace,
+    Menlo,
+    Consolas,
+    monospace;
+  white-space: pre-wrap;
 }
 
 .panel img {
