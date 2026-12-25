@@ -1,4 +1,12 @@
-import { fetchTheme, sendAnswer, sendChat, sendPhoto, TooManyRequestsError, type ChatMessage } from './api'
+import {
+  fetchTheme,
+  sendAnswer,
+  sendChat,
+  sendPhoto,
+  TooManyRequestsError,
+  type ChatMessage,
+  type Word,
+} from './api'
 import { createDialogue, type Line } from './dialogue'
 import { h } from './dom'
 import { createFigure } from './figure'
@@ -46,8 +54,13 @@ const scene = h(
   h('div', { class: 'front' }, h('div', { class: 'props' }, targets, photoCard), dialogue.element),
 )
 const world = h('main')
-const log = h('ol', { class: 'log', hidden: true })
-const logButton = h('button', { type: 'button', onclick: () => toggleLog(Boolean(log.hidden)) }, '記録')
+type Panel = 'log' | 'words'
+const panel = h('ol', { class: 'panel', hidden: true })
+const PANEL_LABELS: Record<Panel, string> = { words: '単語帳', log: '記録' }
+let opened: Panel | null = null
+const createPanelButton = (kind: Panel) =>
+  h('button', { type: 'button', onclick: () => openPanel(opened === kind ? null : kind) })
+const panelButtons = { words: createPanelButton('words'), log: createPanelButton('log') }
 
 const file = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: onPickPhoto })
 const themeButton = h('button', { type: 'button', class: 'primary', onclick: onAskTheme }, 'お題ちょうだい')
@@ -85,13 +98,32 @@ function createLogItem({ role, text, photo, result, learned }: LogMessage): HTML
   )
 }
 
-/** メイン画面と記録を切り替える. 上のメニューと下の操作はどちらでも同じ */
-function toggleLog(isOpen: boolean): void {
-  log.replaceChildren(...(isOpen ? state.log.map(createLogItem) : []))
-  log.hidden = !isOpen
-  scene.hidden = isOpen
-  logButton.textContent = isOpen ? 'もどる' : '記録'
-  log.scrollTop = log.scrollHeight
+const createWordItem = ({ word, note }: Word): HTMLElement =>
+  h('li', { class: 'gab' }, h('div', { class: 'name' }, word), h('p', {}, note))
+
+function createPanelItems(kind: Panel): HTMLElement[] {
+  if (kind === 'log') return state.log.map(createLogItem)
+  if (state.words.length > 0) return state.words.map(createWordItem)
+  return [
+    h(
+      'li',
+      {},
+      h('div', { class: 'name' }, '調査メモ'),
+      h('p', {}, 'ガブはまだ言葉を知らない。写真を見せると、ガブが質問してくる。'),
+    ),
+  ]
+}
+
+/** 記録か単語帳を開く. null でメイン画面に戻る. 上のメニューと下の操作はどれでも同じ */
+function openPanel(kind: Panel | null): void {
+  opened = kind
+  panel.replaceChildren(...(kind ? createPanelItems(kind) : []))
+  panel.hidden = !kind
+  scene.hidden = Boolean(kind)
+  for (const key of ['words', 'log'] as const) {
+    panelButtons[key].textContent = key === kind ? 'もどる' : PANEL_LABELS[key]
+  }
+  panel.scrollTop = panel.scrollHeight
 }
 
 /** ガブに見せている写真. 採点が済むと点が付く */
@@ -183,8 +215,8 @@ function update(): void {
 async function run(said: string, task: () => Promise<void>): Promise<void> {
   if (isBusy) return
   isBusy = true
-  // 記録を見ているときに話しかけたら, 返事を見せるために戻る
-  toggleLog(false)
+  // 記録や単語帳を見ているときに話しかけたら, 返事を見せるために戻る
+  openPanel(null)
   update()
   dialogue.show({ name: 'あなた', text: said, isWaiting: true })
   try {
@@ -232,7 +264,7 @@ async function onPickPhoto(): Promise<void> {
   if (!picked || isBusy) return
   const photo = await shrinkPhoto(picked).catch(() => null)
   if (!photo) {
-    toggleLog(false)
+    openPanel(null)
     dialogue.show({ name: '通信エラー', text: 'この画像は開けませんでした。別の写真を選んでください。' })
     return
   }
@@ -276,7 +308,7 @@ function teach(answer: string): void {
 
 function onSkip(): void {
   if (isBusy) return
-  toggleLog(false)
+  openPanel(null)
   state.question = ''
   add({ role: 'user', text: '教えない' })
   speak({ role: 'gab', text: SKIP_LINE }, ...getEmptyMessages('photo'))
@@ -324,7 +356,13 @@ document
         percent,
         h('div', { class: 'detail' }, left, reset),
       ),
-      h('div', { class: 'menu' }, h('div', {}, h('h1', {}, 'GABCHAT'), count), logButton),
+      h(
+        'div',
+        { class: 'menu' },
+        h('div', {}, h('h1', {}, 'GABCHAT'), count),
+        panelButtons.words,
+        panelButtons.log,
+      ),
     ),
     world,
     h(
@@ -341,8 +379,9 @@ world.append(
   h('div', { class: 'cloud' }),
   h('div', { class: 'cloud' }),
   scene,
-  log,
+  panel,
 )
+openPanel(null)
 update()
 resume()
 // 開いたままでも, 0:00 に枠が戻り, 時間帯で空が変わる
