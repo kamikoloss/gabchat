@@ -77,6 +77,8 @@ export interface Word {
   word: string
   /** ガブが思い込んでいる意味 */
   note: string
+  /** そう思い込んだ理由. 単語帳で見せる. 理由を保存する前に覚えた言葉にはない */
+  reason?: string
 }
 
 /** 質問の答えへの返事. 言葉を教えてもらえなかったら word と note は空 */
@@ -165,8 +167,8 @@ targets: お題 ${TARGET_COUNT} つ`
 const getWordRules = (word: Word | null): string =>
   word
     ? `。相手から教わった地球の言葉「${word.word}」を必ず 1 回使う
-- ガブは「${word.word}」を「${word.note}」だと思い込んでいる。本当の意味ではなく、思い込みどおりの意味で使う
-- 本人は正しく使えているつもりなので、意味の説明や言い訳はしない。間違いを指摘されたら、とぼけるか強がる`
+- ガブは「${word.word}」を「${word.note}」のことだと思い込んでいる。本当の意味は知らないので、「${word.note}」と言うつもりで「${word.word}」と言う
+- 本人には当たり前の言葉なので、意味を説明したり確かめたりしない。間違いを指摘されたら、とぼけるか強がる`
     : ''
 
 /** 写真を見て, 感想を言って採点する */
@@ -205,14 +207,14 @@ line: 写真に写っている具体的なものに触れた感想。点数は�
 }
 
 /** 質問の答えを聞いて, 言葉を勘違いして覚える */
-export function learnWord(ai: Ai, { question, note }: LessonKind, answer: string): Promise<Lesson> {
+export function learnWord(ai: Ai, { question, reason, note }: LessonKind, answer: string): Promise<Lesson> {
   const content = `言葉を教えてもらう質問をしたら、相手が答えた。
 質問: ${question}
 答え: ${answer}
-ガブはこの答えを「${note}」だと勘違いして覚える。
+ガブはこの答えを、「${reason}、${note}のことだ」と早合点する。
 isTaught: 質問の答えになる言葉があれば true。「知らん」「なんでもいい」「特にない」のように、答えるのを断っていれば false
-word: 答えの中で、教えてもらった言葉。答えに書いてあるとおりに抜き出す。isTaught が false なら空
-line: 答えへの返事。勘違いに気づかず、わかったつもりで、さっそくその言葉を勘違いした意味で使ってみせる。質問は返さない。isTaught が false なら、そっけなくあきらめる`
+word: 答えの中で、教えてもらった言葉。答えに書いてあるとおりに抜き出す。「ビール飲む」のような動作なら「ビール」だけにする。isTaught が false なら空
+line: 答えへの返事。word を入れて、どう考えてそう思い込んだのかが相手に伝わるように、理由と結論をつなげて言う。質問は返さない。isTaught が false なら、そっけなくあきらめる`
   const properties = { isTaught: { type: 'boolean' }, word: STRING, line: STRING }
   return ask(
     () => run(ai, [{ role: 'user', content }], properties),
@@ -222,7 +224,7 @@ line: 答えへの返事。勘違いに気づかず、わかったつもりで�
       if (!isTaught) return { line, word: '', note: '' }
       if (!isText(word)) return null
       // 言い換えられることがあるので, 答えにない言葉なら答えをそのまま覚える
-      return { line, word: answer.includes(word.trim()) ? word.trim() : answer.trim(), note }
+      return { line, word: answer.includes(word.trim()) ? word.trim() : answer.trim(), note, reason }
     },
   )
 }

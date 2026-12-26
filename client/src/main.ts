@@ -153,8 +153,13 @@ const createPracticeItem = (): HTMLElement =>
     h('button', { type: 'button', class: 'primary', onclick: startPractice }, '練習をはじめる'),
   )
 
-const createWordItem = ({ word, note }: Word): HTMLElement =>
-  h('li', { class: 'gab' }, h('div', { class: 'name' }, word), h('p', {}, note))
+const createWordItem = ({ word, note, reason }: Word): HTMLElement =>
+  h(
+    'li',
+    { class: 'gab' },
+    h('div', { class: 'name' }, word),
+    h('p', {}, reason ? `${reason}、${note}のこと` : note),
+  )
 
 function createPanelItems(kind: Panel): HTMLElement[] {
   if (kind === 'log') return state.log.map(createLogItem)
@@ -410,10 +415,10 @@ function teach(answer: string): void {
   const { kind } = state
   add({ role: 'user', text: answer })
   void run(answer, async () => {
-    const { line, word, note } = await sendAnswer(kind, answer)
+    const { line, word, note, reason } = await sendAnswer(kind, answer)
     state.question = ''
     // 同じ言葉をまた教わったら, 新しい思い込みに置きかえる
-    if (word) state.words = [...state.words.filter((known) => known.word !== word), { word, note }]
+    if (word) state.words = [...state.words.filter((known) => known.word !== word), { word, note, reason }]
     speak({ role: 'gab', text: line, learned: word || undefined }, ...getEmptyMessages('photo'))
   })
 }
