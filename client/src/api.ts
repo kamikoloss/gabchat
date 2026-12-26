@@ -37,6 +37,12 @@ export async function sendPhoto(
   return (await res.json()) as Review & { question: Question | null }
 }
 
+export async function fetchQuestion(recentKinds: string[]): Promise<Question> {
+  const res = await client.api.question.$post({ json: { recentKinds } }, options())
+  check(res)
+  return (await res.json()) as Question
+}
+
 export async function sendAnswer(kind: string, answer: string): Promise<Lesson> {
   const res = await client.api.word.$post({ json: { kind, answer } }, options())
   check(res)

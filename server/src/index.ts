@@ -94,6 +94,15 @@ const app = new Hono<{ Bindings: Bindings }>()
       return c.json({ ...review, question }, 200)
     },
   )
+  /** 写真なしで質問してもらう. 練習モードで使う */
+  .post(
+    '/api/question',
+    validator('json', (body, c) => {
+      const recentKinds = parseTexts(body?.recentKinds, MAX_RECENT, MAX_KIND)
+      return recentKinds ? { recentKinds } : c.json({ error: 'invalid request' }, 400)
+    }),
+    (c) => c.json(drawQuestion(c.req.valid('json').recentKinds), 200),
+  )
   /** 質問に答えて, 言葉を教える */
   .post(
     '/api/word',

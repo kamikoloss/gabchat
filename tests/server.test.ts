@@ -85,6 +85,17 @@ describe('POST /api/photo', () => {
   })
 })
 
+describe('POST /api/question', () => {
+  it('最近聞いていないことを聞く', async () => {
+    const [{ id, question }, ...rest] = LESSON_KINDS
+    const res = await post('/api/question', { recentKinds: rest.map(({ id }) => id) })
+    expect(await res.json()).toEqual({ question, kind: id })
+  })
+  it('種類の指定が正しくなければ拒否する', async () => {
+    expect((await post('/api/question', { recentKinds: 'tired' })).status).toBe(400)
+  })
+})
+
 describe('POST /api/word', () => {
   const { id: kind, note } = LESSON_KINDS[0]
   const body = { kind, answer: 'たい焼きかな' }

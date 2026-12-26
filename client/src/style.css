@@ -551,6 +551,12 @@ main::before {
   font-variant-numeric: tabular-nums;
 }
 
+/* 練習モードの入口 */
+.save button {
+  width: 100%;
+  margin: 0.5rem 0 0.25rem;
+}
+
 .save summary {
   cursor: pointer;
 }
