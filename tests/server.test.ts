@@ -97,13 +97,13 @@ describe('POST /api/question', () => {
 })
 
 describe('POST /api/word', () => {
-  const { id: kind, note } = LESSON_KINDS[0]
+  const { id: kind, note, reason } = LESSON_KINDS[0]
   const body = { kind, answer: 'たい焼きかな' }
   const lesson = { line: 'たい焼きだね。', word: 'たい焼き' }
 
   it('答えから言葉を, 決めておいた意味で覚える', async () => {
     const env = createEnv([{ ...lesson, isTaught: true }])
-    expect(await (await post('/api/word', body, env)).json()).toEqual({ ...lesson, note })
+    expect(await (await post('/api/word', body, env)).json()).toEqual({ ...lesson, note, reason })
   })
   it('答えにない言葉が返ってきたら, 答えをそのまま覚える', async () => {
     const env = createEnv([{ ...lesson, isTaught: true, word: '鯛焼き' }])
@@ -145,7 +145,7 @@ describe('POST /api/chat', () => {
   it('覚えた言葉を AI に伝える', async () => {
     const env = createEnv([{ line: 'なに？' }])
     await post('/api/chat', { history, targets: [], word: { word: 'たい焼き', note: '甘い魚' } }, env)
-    expect(env.AI.run.mock.calls[0][1].messages.at(-1)!.content).toMatch(/「たい焼き」を「甘い魚」/)
+    expect(env.AI.run.mock.calls[0][1].messages.at(-1)!.content).toMatch(/「たい焼き」を「甘い魚」のこと/)
   })
   it.each([
     ['説明のない言葉', { word: 'たい焼き' }],
