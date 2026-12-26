@@ -18,6 +18,10 @@ export interface State {
   recent: string[]
   /** ガブに聞かれて, まだ答えていない質問. ないときは空 */
   question: string
+  /** その質問で聞いていることの種類. 答えと一緒にサーバーに渡す */
+  kind: string
+  /** 最近聞かれたことの種類. 同じ質問が続かないようにサーバーに渡す */
+  recentKinds: string[]
   /** ガブが覚えた言葉. 新しいものほど後ろ */
   words: Word[]
   /** 認められた写真の枚数と点数の合計 */
@@ -35,6 +39,8 @@ export const createState = (): State => ({
   targets: [],
   recent: [],
   question: '',
+  kind: '',
+  recentKinds: [],
   words: [],
   count: 0,
   total: 0,
@@ -43,7 +49,9 @@ export const createState = (): State => ({
 
 export function loadState(): State {
   try {
-    return { ...createState(), ...JSON.parse(localStorage.getItem(KEY) ?? '{}') }
+    const state: State = { ...createState(), ...JSON.parse(localStorage.getItem(KEY) ?? '{}') }
+    // 種類を保存する前の版で聞かれた質問には, もう答えられない
+    return state.kind ? state : { ...state, question: '' }
   } catch {
     return createState()
   }

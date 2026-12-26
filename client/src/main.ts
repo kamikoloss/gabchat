@@ -5,6 +5,7 @@ import {
   sendPhoto,
   TooManyRequestsError,
   type ChatMessage,
+  type Question,
   type Word,
 } from './api'
 import { readSave, type SaveItem } from './debug'
@@ -23,7 +24,7 @@ import {
 } from './quota'
 import { getSky } from './sky'
 import { loadState, saveState, type LogMessage } from './storage'
-import { pickWords } from './words'
+import { pickWord } from './words'
 
 const GREETING = '通信できてるかな？はじめまして。私はガブ！地球についての調査をしているの。'
 /** 枠を使い切ったときのセリフ. AI は呼ばない */
@@ -42,6 +43,8 @@ const TICK = 10_000
 /** サーバーが受け付ける上限に合わせる */
 const MAX_HISTORY = 20
 const MAX_RECENT = 30
+/** 同じ種類の質問をしばらく避ける回数 */
+const MAX_RECENT_KINDS = 12
 const MAX_TEXT = 500
 const MAX_ANSWER = 40
 /** 保存データの表示で, 最初から開いておく行数 */
@@ -312,7 +315,8 @@ async function onPickPhoto(): Promise<void> {
     const { line, isPhoto, matched, score, question } = await sendPhoto(
       photo.send,
       asked,
-      pickWords(state.words),
+      pickWord(state.words),
+      state.recentKinds,
     )
     state.quota = spend(state.quota, 'photo')
     if (matched.length > 0) {
@@ -324,20 +328,27 @@ async function onPickPhoto(): Promise<void> {
     showPhoto(photo.keep, result)
     const review: LogMessage = { role: 'gab', text: line, result }
     if (!question) return speak(review, ...getEmptyMessages('photo'))
-    state.question = question
-    isAsked = false
-    speak(review, { role: 'gab', text: question })
+    speak(review, takeQuestion(question))
   })
+}
+
+/** 質問を覚えておいて, 次の発言を答えとして受け取る */
+function takeQuestion({ question, kind }: Question): LogMessage {
+  state.question = question
+  state.kind = kind
+  state.recentKinds = [...state.recentKinds, kind].slice(-MAX_RECENT_KINDS)
+  isAsked = false
+  return { role: 'gab', text: question }
 }
 
 /** 質問に答える. 枠は減らない */
 function teach(answer: string): void {
-  const { question } = state
+  const { kind } = state
   add({ role: 'user', text: answer })
   void run(answer, async () => {
-    const { line, word, note } = await sendAnswer(question, answer)
+    const { line, word, note } = await sendAnswer(kind, answer)
     state.question = ''
-    // 同じ言葉をまた教わったら, 新しい理解に置きかえる
+    // 同じ言葉をまた教わったら, 新しい思い込みに置きかえる
     if (word) state.words = [...state.words.filter((known) => known.word !== word), { word, note }]
     speak({ role: 'gab', text: line, learned: word || undefined }, ...getEmptyMessages('photo'))
   })
@@ -363,7 +374,7 @@ function onSubmit(event: Event): void {
   // やり直すまでに会話が進んでも, この発言への返事をもらう
   const history = getHistory()
   void run(text, async () => {
-    const { line } = await sendChat(history, state.targets, pickWords(state.words, text))
+    const { line } = await sendChat(history, state.targets, pickWord(state.words, text))
     state.quota = spend(state.quota, 'chat')
     speak({ role: 'gab', text: line }, ...getEmptyMessages('chat'))
   })
