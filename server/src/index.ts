@@ -2,17 +2,8 @@ import type { Ai, RateLimit } from '@cloudflare/workers-types'
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { validator } from 'hono/validator'
-import {
-  createTheme,
-  learnWord,
-  MAX_NOTE,
-  MAX_QUESTION,
-  reply,
-  reviewPhoto,
-  TARGET_COUNT,
-  type ChatMessage,
-  type Word,
-} from './gab'
+import { createTheme, learnWord, reply, reviewPhoto, TARGET_COUNT, type ChatMessage, type Word } from './gab'
+import { drawQuestion, findLessonKind } from './lessons'
 
 interface Bindings {
   AI: Ai
@@ -24,9 +15,10 @@ const MAX_BODY = 2 * 1024 * 1024
 const MAX_TEXT = 500
 const MAX_TARGET = 40
 const MAX_ANSWER = 40
-const MAX_WORDS = 10
+const MAX_NOTE = 60
 const MAX_HISTORY = 20
 const MAX_RECENT = 30
+const MAX_KIND = 20
 
 function parseText(value: unknown, maxLength: number): string | null {
   return typeof value === 'string' && value.trim() !== '' && value.length <= maxLength ? value : null
@@ -38,16 +30,13 @@ function parseTexts(value: unknown, maxCount: number, maxLength: number): string
   return isValid ? value : null
 }
 
-function parseWords(value: unknown): Word[] | null {
-  if (!Array.isArray(value) || value.length > MAX_WORDS) return null
-  const words: Word[] = []
-  for (const item of value) {
-    const word = parseText(item?.word, MAX_ANSWER)
-    const note = parseText(item?.note, MAX_NOTE)
-    if (!word || !note) return null
-    words.push({ word, note })
-  }
-  return words
+/** 使ってもらう言葉. なければ null, 正しくなければ undefined */
+function parseWord(value: unknown): Word | null | undefined {
+  if (value === null) return null
+  const item = value as Word | undefined
+  const word = parseText(item?.word, MAX_ANSWER)
+  const note = parseText(item?.note, MAX_NOTE)
+  return word && note ? { word, note } : undefined
 }
 
 function parseHistory(value: unknown): ChatMessage[] | null {
@@ -83,36 +72,48 @@ const app = new Hono<{ Bindings: Bindings }>()
     }),
     async (c) => c.json(await createTheme(c.env.AI, c.req.valid('json').recent), 200),
   )
-  /** 写真を見せる. image は JPEG の data URL */
+  /** 写真を見せる. image は JPEG の data URL. 写真でなければ question は null */
   .post(
     '/api/photo',
     validator('json', (body, c) => {
       const targets = parseTexts(body?.targets, TARGET_COUNT, MAX_TARGET)
-      const words = parseWords(body?.words)
+      const word = parseWord(body?.word)
+      const recentKinds = parseTexts(body?.recentKinds, MAX_RECENT, MAX_KIND)
       const image: unknown = body?.image
-      if (!targets?.length || !words || typeof image !== 'string')
+      if (!targets?.length || word === undefined || !recentKinds || typeof image !== 'string')
         return c.json({ error: 'invalid request' }, 400)
       if (!/^data:image\/jpeg;base64,[A-Za-z0-9+/]+=*$/.test(image)) {
         return c.json({ error: 'invalid request' }, 400)
       }
-      return { image, targets, words }
+      return { image, targets, word, recentKinds }
     }),
     async (c) => {
-      const { image, targets, words } = c.req.valid('json')
-      return c.json(await reviewPhoto(c.env.AI, image, targets, words), 200)
+      const { image, targets, word, recentKinds } = c.req.valid('json')
+      const review = await reviewPhoto(c.env.AI, image, targets, word)
+      const question = review.isPhoto ? drawQuestion(recentKinds) : null
+      return c.json({ ...review, question }, 200)
     },
+  )
+  /** 写真なしで質問してもらう. 練習モードで使う */
+  .post(
+    '/api/question',
+    validator('json', (body, c) => {
+      const recentKinds = parseTexts(body?.recentKinds, MAX_RECENT, MAX_KIND)
+      return recentKinds ? { recentKinds } : c.json({ error: 'invalid request' }, 400)
+    }),
+    (c) => c.json(drawQuestion(c.req.valid('json').recentKinds), 200),
   )
   /** 質問に答えて, 言葉を教える */
   .post(
     '/api/word',
     validator('json', (body, c) => {
-      const question = parseText(body?.question, MAX_QUESTION)
+      const kind = findLessonKind(body?.kind)?.id
       const answer = parseText(body?.answer, MAX_ANSWER)
-      return question && answer ? { question, answer } : c.json({ error: 'invalid request' }, 400)
+      return kind && answer ? { kind, answer } : c.json({ error: 'invalid request' }, 400)
     }),
     async (c) => {
-      const { question, answer } = c.req.valid('json')
-      return c.json(await learnWord(c.env.AI, question, answer), 200)
+      const { kind, answer } = c.req.valid('json')
+      return c.json(await learnWord(c.env.AI, findLessonKind(kind)!, answer), 200)
     },
   )
   /** 話しかける */
@@ -121,14 +122,14 @@ const app = new Hono<{ Bindings: Bindings }>()
     validator('json', (body, c) => {
       const history = parseHistory(body?.history)
       const targets = parseTexts(body?.targets, TARGET_COUNT, MAX_TARGET)
-      const words = parseWords(body?.words)
-      return history && targets && words
-        ? { history, targets, words }
+      const word = parseWord(body?.word)
+      return history && targets && word !== undefined
+        ? { history, targets, word }
         : c.json({ error: 'invalid request' }, 400)
     }),
     async (c) => {
-      const { history, targets, words } = c.req.valid('json')
-      return c.json(await reply(c.env.AI, history, targets, words), 200)
+      const { history, targets, word } = c.req.valid('json')
+      return c.json(await reply(c.env.AI, history, targets, word), 200)
     },
   )
 

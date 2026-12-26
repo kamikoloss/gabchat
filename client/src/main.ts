@@ -1,10 +1,12 @@
 import {
+  fetchQuestion,
   fetchTheme,
   sendAnswer,
   sendChat,
   sendPhoto,
   TooManyRequestsError,
   type ChatMessage,
+  type Question,
   type Word,
 } from './api'
 import { readSave, type SaveItem } from './debug'
@@ -22,8 +24,8 @@ import {
   type QuotaKind,
 } from './quota'
 import { getSky } from './sky'
-import { loadState, saveState, type LogMessage } from './storage'
-import { pickWords } from './words'
+import { createState, loadState, saveState, type LogMessage } from './storage'
+import { pickWord } from './words'
 
 const GREETING = '通信できてるかな？はじめまして。私はガブ！地球についての調査をしているの。'
 /** 枠を使い切ったときのセリフ. AI は呼ばない */
@@ -42,12 +44,17 @@ const TICK = 10_000
 /** サーバーが受け付ける上限に合わせる */
 const MAX_HISTORY = 20
 const MAX_RECENT = 30
+/** 同じ種類の質問をしばらく避ける回数 */
+const MAX_RECENT_KINDS = 12
 const MAX_TEXT = 500
 const MAX_ANSWER = 40
 /** 保存データの表示で, 最初から開いておく行数 */
 const MAX_OPEN_LINES = 12
 
-const state = loadState()
+const saved = loadState()
+/** 画面に出している状態. 練習モードの間だけ, 保存しない別の状態に差し替える */
+let state = saved
+const isPractice = () => state !== saved
 let isBusy = false
 /** 質問のセリフが出たか. 感想を読んでいる間は, まだ答えられないようにする */
 let isAsked = false
@@ -89,6 +96,9 @@ const photoButton = h(
   '写真を見せる',
 )
 const changeButton = h('button', { type: 'button', onclick: onAskTheme }, 'ほかのお題')
+// 練習モードの操作
+const askButton = h('button', { type: 'button', class: 'primary', onclick: onAskQuestion }, '言葉を教える')
+const quitButton = h('button', { type: 'button', onclick: quitPractice }, '練習をやめる')
 const skipButton = h('button', { type: 'button', class: 'wide', onclick: onSkip }, '教えない')
 const input = h('input', {
   type: 'text',
@@ -133,12 +143,24 @@ const createSaveItem = ({ name, detail, text }: SaveItem): HTMLElement =>
       : h('p', {}, detail),
   )
 
+/** 練習モードの入口 */
+const createPracticeItem = (): HTMLElement =>
+  h(
+    'li',
+    { class: 'save' },
+    h('div', { class: 'name' }, '練習モード'),
+    h('p', {}, '写真なしで言葉を教えて、続けて話せる。通信枠は減らず、会話も言葉も保存しない。'),
+    h('button', { type: 'button', class: 'primary', onclick: startPractice }, '練習をはじめる'),
+  )
+
 const createWordItem = ({ word, note }: Word): HTMLElement =>
   h('li', { class: 'gab' }, h('div', { class: 'name' }, word), h('p', {}, note))
 
 function createPanelItems(kind: Panel): HTMLElement[] {
   if (kind === 'log') return state.log.map(createLogItem)
-  if (kind === 'save') return readSave().map(createSaveItem)
+  if (kind === 'save') {
+    return [...(isPractice() ? [] : [createPracticeItem()]), ...readSave().map(createSaveItem)]
+  }
   if (state.words.length > 0) return state.words.map(createWordItem)
   return [
     h(
@@ -174,9 +196,18 @@ function showPhoto(photo?: string, result?: LogMessage['result']): void {
   if (result) photoCard.append(h('figcaption', {}, `${result.score}点`))
 }
 
+function save(): void {
+  if (!isPractice()) saveState(state)
+}
+
 function add(...messages: LogMessage[]): void {
   state.log.push(...messages)
-  saveState(state)
+  save()
+}
+
+/** 通信枠を 1 回分使う. 練習では減らない */
+function use(kind: QuotaKind): void {
+  if (!isPractice()) state.quota = spend(state.quota, kind)
 }
 
 const toLine = ({ text }: LogMessage): Line => ({
@@ -213,6 +244,12 @@ function updateQuota(): void {
   const hours = Math.floor(minutes / 60)
   meter.value = value
   percent.textContent = `残り${value}%`
+  if (isPractice()) {
+    percent.textContent = '練習中'
+    left.textContent = '通信枠は減らない'
+    reset.textContent = '会話も言葉も保存しない'
+    return
+  }
   left.textContent = `写真あと${getLeft(state.quota, 'photo')}枚 会話あと${getLeft(state.quota, 'chat')}回`
   reset.textContent = `0:00に回復 (あと${hours > 0 ? `${hours}時間` : ''}${minutes % 60}分)`
 }
@@ -226,7 +263,10 @@ function update(): void {
   count.textContent = `調査 ${state.count}件 / ${state.total}点`
   targets.replaceChildren(...state.targets.map((target) => h('li', {}, target)))
   targets.hidden = !hasTheme
-  themeButton.hidden = hasTheme || isAsking
+  askButton.hidden = !isPractice() || isAsking
+  quitButton.hidden = !isPractice()
+  askButton.disabled = quitButton.disabled = isBusy
+  themeButton.hidden = isPractice() || hasTheme || isAsking
   photoButton.hidden = !hasTheme || isAsking
   changeButton.hidden = !hasTheme || isAsking
   skipButton.hidden = !isAsking
@@ -289,7 +329,7 @@ function onAskTheme(): void {
     const theme = await fetchTheme(state.recent)
     state.targets = theme.targets
     state.recent = [...state.recent, ...theme.targets].slice(-MAX_RECENT)
-    if (isChange) state.quota = spend(state.quota, 'chat')
+    if (isChange) use('chat')
     speak({ role: 'gab', text: theme.line }, ...(isChange ? getEmptyMessages('chat') : []))
   })
 }
@@ -312,9 +352,10 @@ async function onPickPhoto(): Promise<void> {
     const { line, isPhoto, matched, score, question } = await sendPhoto(
       photo.send,
       asked,
-      pickWords(state.words),
+      pickWord(state.words),
+      state.recentKinds,
     )
-    state.quota = spend(state.quota, 'photo')
+    use('photo')
     if (matched.length > 0) {
       state.targets = []
       state.count += 1
@@ -324,20 +365,54 @@ async function onPickPhoto(): Promise<void> {
     showPhoto(photo.keep, result)
     const review: LogMessage = { role: 'gab', text: line, result }
     if (!question) return speak(review, ...getEmptyMessages('photo'))
-    state.question = question
-    isAsked = false
-    speak(review, { role: 'gab', text: question })
+    speak(review, takeQuestion(question))
   })
+}
+
+/** 練習モードに入って, さっそく質問してもらう */
+function startPractice(): void {
+  if (isBusy) return
+  state = createState()
+  showPhoto()
+  onAskQuestion()
+}
+
+/** 練習を捨てて, 元の続きに戻る */
+function quitPractice(): void {
+  if (isBusy) return
+  state = saved
+  openPanel(null)
+  resume()
+  update()
+}
+
+/** 写真なしで質問してもらう. 練習モードだけで使う */
+function onAskQuestion(): void {
+  if (isBusy) return
+  const text = '言葉を教えるよ'
+  add({ role: 'user', text })
+  void run(text, async () => {
+    speak(takeQuestion(await fetchQuestion(state.recentKinds)))
+  })
+}
+
+/** 質問を覚えておいて, 次の発言を答えとして受け取る */
+function takeQuestion({ question, kind }: Question): LogMessage {
+  state.question = question
+  state.kind = kind
+  state.recentKinds = [...state.recentKinds, kind].slice(-MAX_RECENT_KINDS)
+  isAsked = false
+  return { role: 'gab', text: question }
 }
 
 /** 質問に答える. 枠は減らない */
 function teach(answer: string): void {
-  const { question } = state
+  const { kind } = state
   add({ role: 'user', text: answer })
   void run(answer, async () => {
-    const { line, word, note } = await sendAnswer(question, answer)
+    const { line, word, note } = await sendAnswer(kind, answer)
     state.question = ''
-    // 同じ言葉をまた教わったら, 新しい理解に置きかえる
+    // 同じ言葉をまた教わったら, 新しい思い込みに置きかえる
     if (word) state.words = [...state.words.filter((known) => known.word !== word), { word, note }]
     speak({ role: 'gab', text: line, learned: word || undefined }, ...getEmptyMessages('photo'))
   })
@@ -363,17 +438,17 @@ function onSubmit(event: Event): void {
   // やり直すまでに会話が進んでも, この発言への返事をもらう
   const history = getHistory()
   void run(text, async () => {
-    const { line } = await sendChat(history, state.targets, pickWords(state.words, text))
-    state.quota = spend(state.quota, 'chat')
+    const { line } = await sendChat(history, state.targets, pickWord(state.words, text))
+    use('chat')
     speak({ role: 'gab', text: line }, ...getEmptyMessages('chat'))
   })
 }
 
 /** 枠が回復していたら数え直して true を返す. 回復 1 回につき 1 度だけ true になる */
 function takeRecovery(): boolean {
-  if (!isRecovered(state.quota)) return false
+  if (isPractice() || !isRecovered(state.quota)) return false
   state.quota = getToday(state.quota)
-  saveState(state)
+  save()
   return true
 }
 
@@ -433,7 +508,16 @@ document
     h(
       'footer',
       {},
-      h('div', { class: 'actions' }, themeButton, photoButton, changeButton, skipButton),
+      h(
+        'div',
+        { class: 'actions' },
+        themeButton,
+        photoButton,
+        changeButton,
+        askButton,
+        skipButton,
+        quitButton,
+      ),
       file,
       h('form', { onsubmit: onSubmit }, input, sendButton),
     ),
